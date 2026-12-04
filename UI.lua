@@ -346,6 +346,7 @@ function UI.Paint()
     local T = theme()
     page.auto:SetChecked(D.AutoOn()); try(page.auto, 'Paint')
     if not try(page.slots, 'HasFocus') then page.slots:SetText(tostring(D.FreeSlots())) end
+    page.report:SetChecked(D.ReportOn()); try(page.report, 'Paint')
     for key, b in pairs(page.orderButtons) do paintTab(b, D.Order() == key) end
     paintRows(page)
     local plan = D.plan
@@ -432,6 +433,12 @@ function UI.Build(page)
         ox = ox + w + 6
     end
     page.autoLabel, page.slotsLabel = autoLabel, slotsLabel
+    label(page, 'Report deleted items', ox + 16, y - 4, 150, 13)
+    if kit().toggle then page.report = kit().toggle(page, ox + 170, y - 2) else
+        page.report = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.report:SetPoint('TOPLEFT', ox + 170, y)
+    end
+    page.report:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetReport(self:GetChecked()); UI.Paint() end)
+    hover(page.report, 'Report deleted items', {'A line in your chat for each deleted stack.', 'Only you see it.'})
 
     -- add an item
     y = -108

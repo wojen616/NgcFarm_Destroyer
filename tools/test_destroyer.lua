@@ -513,7 +513,7 @@ test('saved data: rules, order, target and Auto only; no run state', function()
     local keys = {}
     for k in pairs(db) do keys[#keys + 1] = k end
     table.sort(keys)
-    eq(table.concat(keys, ','), 'chars,freeSlots,order,rules')
+    eq(table.concat(keys, ','), 'chars,freeSlots,order,report,rules')
     eq(db.chars['Farmer-Forever'].auto, true)
     for _, r in ipairs(db.rules) do
         local rk = {}
@@ -569,7 +569,10 @@ test('page builds and paints with the fallback widgets', function()
     local page = CreateFrame('Frame')
     registered.Build(page, NgcFarmAPI)
     registered.OnShow(page)
-    ok(page.list and page.clean and page.stop and page.auto and page.slots, 'controls')
+    ok(page.list and page.clean and page.stop and page.auto and page.slots and page.report, 'controls')
+    eq(page.report.checked, true, 'report on')
+    page.report:SetChecked(false); page.report.scripts.OnClick(page.report)
+    eq(D.ReportOn(), false); D.SetReport(true)
     ok(page.free.text:find('Free slots'), 'free line: ' .. tostring(page.free.text))
     ok(page.status.text:find('Below target'), 'status: ' .. tostring(page.status.text))
     eq(page.list.rows[1].name.text, '|cffffffff|Hitem:2589|hLinen Cloth|h|r')
@@ -627,6 +630,45 @@ test('Auto held after Stop: a rule change does not break the status', function()
     eq(D.run, nil, 'held with the same bags')
     D.SetKeep(2589, 1)
     ok(type(D.status) == 'string' and D.StatusText(), 'status set')
+end)
+
+test('Report deleted items: one local line per confirmed stack, with the coloured link and count', function()
+    reset(full({{id = 2589, n = 20}, {id = 2589, n = 5}, {id = 4306, n = 3}}))
+    rule(2589)
+    eq(D.ReportOn(), true, 'on by default')
+    local before = #chat
+    D.CleanUp()
+    eq(#chat, before, 'nothing before the bags confirm')
+    confirm()
+    eq(#chat, before + 1)
+    eq(chat[#chat], '|cffd9a06b[NgcDestroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\1515')
+    fire('BAG_UPDATE_DELAYED'); fire('BAG_UPDATE_DELAYED'); D.Evaluate('bags')
+    eq(#chat, before + 1, 'no duplicates on later bag updates')
+    -- Auto reports too
+    bags[0].items[2] = {id = 2589, n = 7}
+    D.SetAuto(true); advance(.31); click(); confirm()
+    eq(chat[#chat], '|cffd9a06b[NgcDestroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\1517')
+    -- off: silent, deleting unchanged
+    D.SetReport(false)
+    eq(saved.destroyer.report, false, 'saved')
+    local n = #chat
+    bags[0].items[2] = {id = 2589, n = 4}
+    fire("BAG_UPDATE_DELAYED"); advance(.31); click(); confirm()
+    eq(deletedIDs(), '2589x5,2589x7,2589x4', 'still deletes')
+    eq(#chat, n, 'no report when off')
+    -- a refused delete is never reported
+    D.SetReport(true); D.SetAuto(false)
+    reset(full({{id = 2589, n = 5}, {id = 4306, n = 3}}))
+    rule(2589)
+    n = #chat
+    D.CleanUp(); confirm(true); advance(1.1); D.Evaluate('bags')
+    eq(#chat, n, 'refused: no report')
+end)
+
+test('Report: a link that already has its colour is used as it is', function()
+    eq(D.ItemLink(4306, '|cff1eff00|Hitem:4306::|h[Silk Cloth]|h|r'), '|cff1eff00|Hitem:4306::|h[Silk Cloth]|h|r')
+    eq(D.ItemLink(4306, '|Hitem:4306|h[Silk Cloth]|h'), '|cffffffff|Hitem:4306|h[Silk Cloth]|h|r')
+    eq(D.ItemLink(1, nil), 'item:1')
 end)
 
 local passed, failed = 0, {}

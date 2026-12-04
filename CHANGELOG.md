@@ -8,3 +8,5 @@
   0.3 s, every check repeated before each delete, deletes counted when the bags confirm them.
 - Ordinary bags only for the target; special bags shown in the tooltip; Keep counts all carried bags.
 - Optional Baganator marks (next = red, same item = orange).
+- Report deleted items (on by default): `[NgcDestroyer] Deleted: [item link] ×N` in your own chat window,
+  once per stack, only after the bags confirm the delete.

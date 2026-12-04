@@ -18,6 +18,9 @@ list** from your bags to keep a number of free bag slots. Nothing off the list i
 - **Clean up**: one run until Free slots is reached (or nothing more may go). **Stop** ends it.
 - **Auto** (off by default, per character): a run starts by itself whenever free slots drop below
   the target, and ends at the target.
+- **Report deleted items** (on by default, account): one line in your own chat window for each
+  deleted stack, only after the bags confirm it: `[NgcDestroyer] Deleted: [item link] ×20`. Turning it
+  off only silences the lines.
 - `/ngcd` opens the page.
 
 ## How deleting works
@@ -50,7 +53,7 @@ engine's own plan (Keep, order, ordinary bags). Without Baganator nothing change
 ## Saved data
 
 `NgcFarmDB.modules.destroyer` (account): `rules = {{id, keep}}` in manual order, `order`,
-`freeSlots`; `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
+`freeSlots`, `report`; `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
 
 ## Development
 

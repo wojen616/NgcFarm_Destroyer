@@ -89,6 +89,7 @@ local function clean(m)
     if not found then m.order = 'manual' end
     local slots = D.ParseCount(m.freeSlots, D.SLOTS_MAX)
     m.freeSlots = slots and slots >= D.SLOTS_MIN and slots or D.SLOTS_DEFAULT
+    m.report = m.report ~= false                    -- Report deleted items: on unless turned off
     if type(m.chars) ~= 'table' then m.chars = {} end
     cleaned[m] = true
 end
@@ -112,6 +113,7 @@ function D.Rules() return D.ModuleDB().rules end
 function D.Order() return D.ModuleDB().order end
 function D.FreeSlots() return D.ModuleDB().freeSlots end
 function D.AutoOn() return D.CharDB().auto == true end
+function D.ReportOn() return D.ModuleDB().report ~= false end
 function D.FindRule(id)
     for i, r in ipairs(D.Rules()) do if r.id == id then return i, r end end
 end
@@ -173,6 +175,11 @@ function D.SetFreeSlots(value)
     D.ModuleDB().freeSlots = n
     D.Changed('settings')
     return true
+end
+-- Report deleted items: only the chat lines; deleting works the same either way.
+function D.SetReport(on)
+    D.ModuleDB().report = on and true or false
+    D.Notify('settings')
 end
 function D.SetAuto(on)
     D.CharDB().auto = on and true or nil
@@ -429,7 +436,7 @@ function D.CheckPending(scan, timedOut)
         run.stacks, run.items = run.stacks + 1, run.items + p.count
         if D.run == run then run.fails = 0 end
         D.session = (D.session or 0) + 1
-        say(('deleted %dx %s'):format(p.count, p.link or ('item:' .. p.id)))
+        D.Report(p.id, p.count, p.link)
         return 'deleted'
     end
     if timedOut or (same and not st.locked and now() - p.at >= 1) then
@@ -442,6 +449,23 @@ end
 
 -- After a failed or stopped run, Auto starts again only once the bags changed.
 local HOLD = {failed = true, stopped = true}
+-- The item's link with its quality colour (clickable): the bag slot's link, else the item info's.
+function D.ItemLink(id, link)
+    if type(link) == 'string' and link:find('|Hitem:', 1, true) and link:find('^|c') then return link end
+    local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local _, l = nil, nil
+    if info then _, l = info(id) end
+    if type(l) == 'string' and l:find('|Hitem:', 1, true) then return l end
+    if type(link) == 'string' and link:find('|Hitem:', 1, true) then return link end
+    return 'item:' .. id
+end
+-- One local chat line per confirmed delete (Clean up and Auto), only into your own chat frame.
+function D.Report(id, count, link)
+    if not D.ReportOn() or not DEFAULT_CHAT_FRAME then return false end
+    DEFAULT_CHAT_FRAME:AddMessage(('|cffd9a06b[NgcDestroyer]|r Deleted: %s \195\151%d'):format(D.ItemLink(id, link), count))
+    return true
+end
+
 local function runStatus(plan)
     if D.pending then return 'cleaning' end
     if plan.reason == 'locked' then return 'locked' end
