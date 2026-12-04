@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.0 (2026-12-04)
+- Fix: "NgcDestroyer has been blocked from an action only available to the Blizzard UI" when
+  clicking a macro button such as RestedXP's Active Targets (`/cleartarget`, `/targetexact`,
+  `/tm`). `UI.lua` assigned the global `SlashCmdList` (`SlashCmdList = SlashCmdList or {}`); that
+  write tainted the variable, and Blizzard's macro code reads it for every non-secure slash command
+  (`/tm` → `ChatFrameUtil.ImportAllListsToHash`), so the protected `SetRaidTarget` ran tainted and
+  was blocked in NgcDestroyer's name. Now only the `NGCDESTROYER` key is added.
+- Deleting only on a direct click of NgcDestroyer's own buttons: `DeleteCursorItem` is restricted
+  (one item per hardware event). The global keyboard frame (`NgcDestroyerInput`, propagated key
+  presses), the `WorldFrame` OnMouseDown hook and the page OnMouseDown hook are gone.
+- Clean up / Clean bags now: each click deletes one stack; while the run is on the button reads
+  **Delete next**. Clean up still ends at Free slots, Clean bags now ignores it; Keep and the
+  order are unchanged.
+- Auto: when free slots drop below the target the run starts and a **Delete next** prompt appears
+  (when the NgcFarm page is closed; also for Clean up runs): left-click deletes the next stack,
+  right-click stops, Shift-drag moves it (position saved). One chat line says what to click.
+- If the game blocks an action of NgcDestroyer anyway (`ADDON_ACTION_FORBIDDEN` /
+  `ADDON_ACTION_BLOCKED`), the run stops at once (status *Blocked by the game*), nothing is
+  retried, and the chat names the blocked function. The game's own message is not hidden.
+
 ## 1.2.0 (2026-12-04)
 - Shortcut for NgcFarm 3.4's session window ("Destroyer — Open bag cleanup"): opens this page only,
   never Clean up or a deletion. TOC fields `X-NgcFarm-Module: destroyer`, `X-NgcFarm-Name`,

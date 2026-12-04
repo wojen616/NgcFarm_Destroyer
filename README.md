@@ -17,11 +17,15 @@ list** from your bags to keep a number of free bag slots. Nothing off the list i
   go now (Keep, or no stack in ordinary bags) are dimmed.
   Within one item the smallest qualifying stack goes first.
 - **Free slots** (default 1): free slots to keep in your ordinary bags.
-- **Clean up**: one run until Free slots is reached (or nothing more may go). **Stop** ends it.
+- **Clean up**: one run until Free slots is reached (or nothing more may go); every click deletes
+  one stack and the button reads **Delete next** while the run is on. **Stop** ends it.
 - **Clean bags now**: one run that deletes every listed stack Keep allows, whatever Free slots says
-  (also when the target is already reached). Ends when nothing qualifies (*Bags cleaned*) or on Stop.
-- **Auto** (off by default, per character): a run starts by itself whenever free slots drop below
-  the target, and ends at the target.
+  (also when the target is already reached), one stack per click. Ends when nothing qualifies
+  (*Bags cleaned*) or on Stop.
+- **Auto** (off by default, per character): when free slots drop below the target a run starts and
+  the **Delete next** prompt appears (also for any run while the page is closed): left-click deletes
+  the next stack, right-click stops, Shift-drag moves it. The game does not let an addon delete
+  without a click, so Auto never deletes by itself.
 - **Report deleted items** (on by default, account): one line in your own chat window for each
   deleted stack, only after the bags confirm it: `[NgcDestroyer] Deleted: [item link] ×20`. Turning it
   off only silences the lines.
@@ -29,10 +33,15 @@ list** from your bags to keep a number of free bag slots. Nothing off the list i
 
 ## How deleting works
 
-`DeleteCursorItem` needs a real key press or mouse click, so a run deletes **one stack per input**
-(any key, a click in the game world or on the page; the Clean up click deletes the first one), at
-most every 0.3 s. Keys are passed on to the game. Between inputs the status shows
-*Waiting for input*. No timers delete and no input is simulated (same model as auto-dispose-forever).
+`DeleteCursorItem` is a restricted function: one item per hardware event. NgcDestroyer calls it
+only inside the `OnClick` handler of its own buttons (Clean up / Clean bags now / Delete next on the
+page, the Delete next prompt), so a run deletes **one stack per click**, at most every 0.3 s. There
+are no keyboard or world-click hooks, no timers delete and no input is simulated. Between clicks
+the status shows *Click Delete next*. If the game blocks an action anyway, the run stops (*Blocked
+by the game*), nothing is retried, and the chat names the function; the game's message stays.
+
+Slash commands: only the `NGCDESTROYER` key is added to `SlashCmdList`; the global itself is never
+assigned (that taints Blizzard's macro handling of non-secure commands such as `/tm`).
 
 Before every delete the bags are scanned again: run still on, free slots, the rule and Keep, the
 stack's item, count and slot, its lock, and an empty cursor (also no spell waiting for a target, no
@@ -57,11 +66,12 @@ engine's own plan (Keep, order, ordinary bags). Without Baganator nothing change
 ## Saved data
 
 `NgcFarmDB.modules.destroyer` (account): `rules = {{id, keep}}` in manual order, `order`,
-`freeSlots`, `report`; `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
+`freeSlots`, `report`, `prompt` (prompt position); `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
 
 ## Development
 
 - `python3 -m unittest tools/test_destroyer.py` — engine and page with a mocked WoW API (Lua 5.1).
+  Not updated for 1.3.0 (input hooks removed, `D.OnHardwareInput` is now `D.DeleteNext`).
 - `python3 -m unittest tools/test_with_ngcfarm.py` — the page inside NgcFarm's own window test harness
   (needs an NgcFarm checkout next to this one, or `$NGCFARM`).
 - `python3 tools/make_icon.py <NgcFarm>/curseforge/logo.png` — Media textures.

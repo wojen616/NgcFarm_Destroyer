@@ -1,10 +1,13 @@
-local _, ns = ...
+local addonName, ns = ...
 -- NgcDestroyer: an NgcFarm module (sidebar -> Modules -> NgcDestroyer) that deletes the items YOU
 -- listed from your bags to keep a number of free bag slots.
 --  * rules: item id + Keep (pieces that always stay in your bags); nothing off the list is touched
---  * one engine for Clean up (one run to the target) and Auto (a run whenever free slots drop
---    below the target); a run deletes one stack per real key press or mouse click, at most every
---    0.3 s (DeleteCursorItem needs a hardware event: no timers, no simulated input)
+--  * one engine for Clean up (one run to the target), Clean bags now and Auto (a run whenever free
+--    slots drop below the target); a run deletes ONE stack per direct click on one of NgcDestroyer's
+--    own buttons (Clean up / Clean bags now / Delete next on the page, the Delete next prompt),
+--    at most every 0.3 s. DeleteCursorItem is a restricted function: one item per hardware event,
+--    and only from the click handler itself. No global key or world-click hooks, no timers, no
+--    simulated input: a run that waits shows the button to click instead.
 --  * a delete counts only once the bags show the stack gone (BAG_UPDATE_DELAYED)
 --  * the target counts the free slots of ordinary bags only; a slot in a profession bag, quiver,
 --    soul bag or reagent bag is not free space for everything, and deleting a stack there frees
@@ -12,22 +15,22 @@ local _, ns = ...
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.2.0'}
+local D = {VERSION = '1.3.0'}
 ns.D = D
 _G.NgcDestroyer = D
 
 local API = _G.NgcFarmAPI
-D.INPUT_THROTTLE = .3          -- seconds between two deletes (as in auto-dispose-forever)
+D.INPUT_THROTTLE = .3          -- seconds between two deletes (a double click deletes one stack)
 D.CONFIRM_TIMEOUT = 3          -- seconds to wait for the bags to show a delete
 D.MAX_FAILS = 3                -- failed deletes in a row before a run gives up
 D.KEEP_MAX = 99999
 D.SLOTS_MIN, D.SLOTS_MAX, D.SLOTS_DEFAULT = 1, 99, 1
 D.ORDERS = {'manual', 'ah', 'vendor'}
 D.ORDER_NAMES = {manual = 'Manual', ah = 'AH price', vendor = 'Vendor price'}
-D.STATUS = {ready = 'Ready', waiting = 'Waiting for input', cleaning = 'Cleaning', target = 'Target reached',
+D.STATUS = {ready = 'Ready', waiting = 'Click Delete next', cleaning = 'Cleaning', target = 'Target reached',
     none = 'No eligible items', keep = 'Keep limit reached', locked = 'Item locked', cursor = 'Cursor busy',
     failed = 'Delete failed', stopped = 'Stopped', below = 'Below target', autooff = 'Auto off', unreadable = 'Bags unreadable',
-    done = 'Bags cleaned'}
+    done = 'Bags cleaned', blocked = 'Blocked by the game'}
 D.MODE_NAMES = {manual = 'Clean up', auto = 'Auto', all = 'Clean bags now'}
 
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
@@ -404,7 +407,7 @@ function D.Start(mode)
 end
 
 local FINISH = {target = 'target', keep = 'keep', none = 'none', failed = 'failed', stopped = 'stopped',
-    autooff = 'autooff', unreadable = 'unreadable', done = 'done'}
+    autooff = 'autooff', unreadable = 'unreadable', done = 'done', blocked = 'blocked'}
 -- The plan the current run works by: Clean bags now ignores the Free slots target.
 local function planFor(scan) return D.Plan(scan, nil, D.run ~= nil and D.run.mode == 'all') end
 -- No stack left: Clean bags now is done; the others say why.
@@ -460,7 +463,7 @@ function D.CheckPending(scan, timedOut)
 end
 
 -- After a failed or stopped run, Auto starts again only once the bags changed.
-local HOLD = {failed = true, stopped = true}
+local HOLD = {failed = true, stopped = true, blocked = true}
 -- The item's link with its quality colour (clickable): the bag slot's link, else the item info's.
 function D.ItemLink(id, link)
     if type(link) == 'string' and link:find('|Hitem:', 1, true) and link:find('^|c') then return link end
@@ -504,6 +507,8 @@ function D.Evaluate(why)
     elseif D.AutoOn() and plan.need and (plan.next or plan.reason == 'locked') and not (HOLD[D.status] and D.resultFree == plan.free) then
         D.Start('auto')
         D.SetStatus(runStatus(plan))
+        -- Auto cannot delete by itself (the game wants a click per stack): say once what to click
+        say(('%d of %d free slots. Click |cffd9a06bDelete next|r (one stack per click), right-click it to stop.'):format(plan.free, plan.target))
     else
         local result = FINISH[D.status] and D.status ~= 'unreadable'
         if result and why ~= 'rules' and why ~= 'settings' and D.resultFree == plan.free then
@@ -523,10 +528,13 @@ function D.Evaluate(why)
     return D.plan
 end
 
--- One step of a run. Called on a real key press or mouse click (and by the Clean up button):
--- re-check everything, take the stack on the cursor, check it is that item, delete it.
+-- One step of a run: deletes at most one stack. Called ONLY from the OnClick handler of one of
+-- NgcDestroyer's own buttons (Clean up, Clean bags now, Delete next, the Delete next prompt), so the
+-- pickup and DeleteCursorItem run inside that click's hardware event. Never from events, timers,
+-- hooks or global key/mouse handlers. Re-checks everything, takes the stack on the cursor, checks it
+-- is that item, deletes it; the delete counts once the bags confirm it (D.CheckPending).
 local lastAttempt
-function D.OnHardwareInput()
+function D.DeleteNext()
     local run = D.run
     if not run then return end
     local t = now()
@@ -536,7 +544,7 @@ function D.OnHardwareInput()
         D.CheckPending(D.Scan(), true)
         if D.pending or D.run ~= run then return end
     end
-    lastAttempt = t                            -- also a check that finds nothing waits 0.3 s: no scan per key
+    lastAttempt = t
     if cursorBusy() then D.SetStatus('cursor'); return end
     local scan = D.Scan()
     local plan = planFor(scan)
@@ -561,6 +569,10 @@ function D.OnHardwareInput()
         return
     end
     DeleteCursorItem()
+    if D.run ~= run then                       -- the game blocked it (ADDON_ACTION_FORBIDDEN ended the run)
+        if GetCursorInfo() then ClearCursor() end
+        return
+    end
     if GetCursorInfo() then                    -- not deleted: the stack goes back to its slot
         ClearCursor()
         fail()
@@ -572,7 +584,21 @@ function D.OnHardwareInput()
     return st
 end
 
--- Clean up: one run to the target. The click is a hardware event, so the first stack goes at once.
+-- The game refused an action of this addon: stop at once and say what to do, never try it again
+-- by itself. The game's own message stays as it is.
+function D.Blocked(func)
+    func = type(func) == 'string' and func ~= '' and func or 'an action'
+    if D.run then
+        D.Finish('blocked')
+        say(('the game blocked %s. Nothing is retried: click |cffd9a06bDelete next|r or Clean up to delete one stack per click.'):format(func))
+    elseif not D.blockedSaid then                  -- outside a run: name it once, nothing to stop
+        D.blockedSaid = true
+        say(('the game blocked %s.'):format(func))
+    end
+end
+
+-- Clean up: one run to the target. Each click of the button deletes one stack (the click is the
+-- hardware event); the button stays a "Delete next" button until the run ends.
 function D.CleanUp()
     local plan = D.Evaluate('cleanup')
     if D.run then
@@ -588,12 +614,12 @@ function D.CleanUp()
     else
         D.Start('manual')
     end
-    D.OnHardwareInput()
+    D.DeleteNext()
     return true
 end
 
 -- Clean bags now: every qualifying listed stack, whatever Free slots says; Keep always holds. The
--- same run and checks as Clean up (one stack per input); it ends when no stack qualifies or on Stop.
+-- same run and checks as Clean up (one stack per click); it ends when no stack qualifies or on Stop.
 -- Free slots and Auto stay as they are.
 function D.CleanAll()
     local scan = D.Scan()
@@ -609,7 +635,7 @@ function D.CleanAll()
     if D.run then D.run.mode = 'all' else D.Start('all') end
     D.plan = plan
     D.SetStatus(runStatus(plan))
-    D.OnHardwareInput()
+    D.DeleteNext()
     return true
 end
 
@@ -629,7 +655,9 @@ function D.Changed(what)
 end
 
 ---------------------------------------------------------------------------------------------
--- Events and input. Bags are scanned on events; a key press or click does work only during a run.
+-- Events. Bags are scanned on events; nothing here deletes (events are no hardware input).
+-- No keyboard frame, no WorldFrame or other hooks on input: deleting happens only in the click
+-- handlers of NgcDestroyer's own buttons.
 ---------------------------------------------------------------------------------------------
 local soonPending
 local function soon(why)
@@ -639,30 +667,20 @@ local function soon(why)
     if C_Timer and C_Timer.After then C_Timer.After(.1, go) else go() end
 end
 local events = CreateFrame('Frame')
-for _, e in ipairs({'PLAYER_LOGIN', 'BAG_UPDATE_DELAYED', 'ITEM_LOCK_CHANGED', 'GET_ITEM_INFO_RECEIVED', 'PLAYER_REGEN_ENABLED'}) do
+for _, e in ipairs({'PLAYER_LOGIN', 'BAG_UPDATE_DELAYED', 'ITEM_LOCK_CHANGED', 'GET_ITEM_INFO_RECEIVED',
+        'ADDON_ACTION_FORBIDDEN', 'ADDON_ACTION_BLOCKED'}) do
     pcall(events.RegisterEvent, events, e)
 end
-local keys
-local function hookInput()
-    if keys then return true end
-    if InCombatLockdown and InCombatLockdown() then return false end        -- keyboard propagation: out of combat
-    keys = CreateFrame('Frame', 'NgcDestroyerInput', UIParent)
-    keys:EnableKeyboard(true)
-    keys:SetPropagateKeyboardInput(true)
-    keys:SetScript('OnKeyDown', function() D.OnHardwareInput() end)
-    if WorldFrame and WorldFrame.HookScript then WorldFrame:HookScript('OnMouseDown', function() D.OnHardwareInput() end) end
-    return true
-end
-D.HookInput = hookInput
-events:SetScript('OnEvent', function(_, event)
+events:SetScript('OnEvent', function(_, event, a1, a2)
+    if event == 'ADDON_ACTION_FORBIDDEN' or event == 'ADDON_ACTION_BLOCKED' then
+        if a1 == addonName then D.Blocked(a2) end
+        return
+    end
     if event == 'PLAYER_LOGIN' then
         D.loaded = true
-        hookInput()
         D.Evaluate('login')
     elseif not D.loaded then
         return
-    elseif event == 'PLAYER_REGEN_ENABLED' then
-        hookInput()
     elseif event == 'BAG_UPDATE_DELAYED' then
         D.Evaluate('bags')
     elseif event == 'ITEM_LOCK_CHANGED' then

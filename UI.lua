@@ -2,6 +2,8 @@ local _, ns = ...
 -- The NgcDestroyer page in the NgcFarm window (sidebar -> Modules -> NgcDestroyer), NgcFarm look
 -- (NgcFarmAPI.UI). Top: Auto, Free slots, order. Middle: add an item, the rules. Bottom: free
 -- slots / target, status, Clean up / Stop, the last run. Details live in short tooltips.
+-- Deleting happens only in the OnClick handlers of the buttons here and of the Delete next prompt
+-- (one stack per click: DeleteCursorItem needs that click); the page has no input hooks.
 local D = ns.D
 local UI = {}
 D.UI = UI
@@ -292,11 +294,12 @@ end
 -- Painting
 ---------------------------------------------------------------------------------------------
 local STATUS_HEX = {waiting = ORANGE_HEX, cleaning = GOLD_HEX, target = GREEN_HEX, ready = GREEN_HEX, keep = RED_HEX,
-    none = RED_HEX, failed = RED_HEX, locked = ORANGE_HEX, cursor = ORANGE_HEX, below = ORANGE_HEX, unreadable = RED_HEX}
+    none = RED_HEX, failed = RED_HEX, locked = ORANGE_HEX, cursor = ORANGE_HEX, below = ORANGE_HEX, unreadable = RED_HEX,
+    done = GREEN_HEX, blocked = RED_HEX}
 local STATUS_TIPS = {
     ready = 'Enough free slots.',
-    below = 'Fewer free slots than the target. Clean up or turn on Auto.',
-    waiting = 'Press a key or click in the game world: one stack goes per input.',
+    below = 'Fewer free slots than the target. Click Clean up.',
+    waiting = 'Click Delete next: the game deletes one stack per click.',
     cleaning = 'Waiting for the bags to confirm the delete.',
     target = 'Free slots reached the target.',
     none = 'No listed item in your ordinary bags.',
@@ -304,6 +307,7 @@ local STATUS_TIPS = {
     locked = 'The next stack is locked. Waits until it is free.',
     cursor = 'You hold something on the cursor. Waits until it is empty.',
     failed = 'The game did not delete the stack. Stopped.',
+    blocked = 'The game blocked the delete. Nothing is retried; click Clean up to try one stack.',
     stopped = 'Stopped by you.',
     autooff = 'Auto was turned off.',
     unreadable = 'The game does not show bag contents now.',
@@ -374,8 +378,12 @@ function UI.Paint()
     end
     local key = D.status
     page.status:SetText(('|cff%s%s|r'):format(STATUS_HEX[key] or 'e0e0e0', D.StatusText()))
-    setEnabled(page.clean, not (D.run and D.run.mode == 'manual'))
-    setEnabled(page.cleanAll, not (D.run and D.run.mode == 'all'))
+    -- every click deletes one stack: while a run is on, its button reads Delete next
+    local mode = D.run and D.run.mode
+    try(page.clean, 'SetText', mode and mode ~= 'all' and 'Delete next' or 'Clean up')
+    try(page.cleanAll, 'SetText', mode == 'all' and 'Delete next' or 'Clean bags now')
+    setEnabled(page.clean, true)
+    setEnabled(page.cleanAll, true)
     setEnabled(page.stop, D.run ~= nil)
     local last = D.last
     if last then
@@ -386,7 +394,7 @@ function UI.Paint()
     end
     try(page.last, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
 end
-UI.Refresh = function() D.Evaluate('show'); UI.Paint() end
+UI.Refresh = function() D.Evaluate('show'); UI.Paint(); if UI.UpdatePrompt then UI.UpdatePrompt() end end
 
 local function freeTip()
     local plan = D.plan
@@ -423,7 +431,8 @@ function UI.Build(page)
         page.auto = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.auto:SetPoint('TOPLEFT', 62, y)
     end
     page.auto:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetAuto(self:GetChecked()); UI.Paint() end)
-    hover(page.auto, 'Auto', {'Cleans up by itself when free slots drop below the target.', 'This character only.'})
+    hover(page.auto, 'Auto', {'When free slots drop below the target, shows a Delete next button.',
+        'The game deletes only on a click: one stack per click.', 'This character only.'})
     local slotsLabel = label(page, 'Free slots', 130, y - 4, 80, 13)
     page.slots = edit(page, 206, y, 44, true)
     try(page.slots, 'SetMaxLetters', 2)
@@ -510,21 +519,102 @@ function UI.Build(page)
     try(page.statusHit, 'EnableMouse', true)
     hover(page.statusHit, function() return D.StatusText(), {STATUS_TIPS[D.status] or ''} end)
     page.clean = button(page, 'Clean up', 400, by - 2, 100, function() D.CleanUp(); UI.Paint() end)
-    hover(page.clean, 'Clean up', {'Deletes listed stacks until Free slots is reached.', 'One stack per key press or click.'})
+    hover(page.clean, function()
+        if D.run and D.run.mode ~= 'all' then return 'Delete next', {'Deletes the next stack now.', 'One stack per click until Free slots is reached.'} end
+        return 'Clean up', {'Deletes listed stacks until Free slots is reached.', 'One stack per click: click again for the next.'}
+    end)
     page.cleanAll = button(page, 'Clean bags now', 506, by - 2, 130, function() D.CleanAll(); UI.Paint() end)
-    hover(page.cleanAll, 'Clean bags now', {'Deletes all listed items from your bags, respecting Keep. Ignores the free-slot target.'})
+    hover(page.cleanAll, function()
+        if D.run and D.run.mode == 'all' then return 'Delete next', {'Deletes the next stack now.', 'One stack per click until nothing listed may go.'} end
+        return 'Clean bags now', {'Deletes all listed items from your bags, respecting Keep. Ignores the free-slot target.', 'One stack per click.'}
+    end)
     page.stop = button(page, 'Stop', 642, by - 2, 102, function() D.Stop(); UI.Paint() end)
     hover(page.stop, 'Stop', {'Ends the clean up now.'})
     page.last = label(page, '', 22, by - 34, 600, 12)
 
-    -- a click on the page is input too (one stack per click while a run waits)
-    if page.HookScript then page:HookScript('OnMouseDown', function() D.OnHardwareInput() end) end
     hookInsertLink()
+    -- the Delete next prompt stands in for the page while a run waits and the page is closed
+    if page.HookScript then
+        page:HookScript('OnShow', function() UI.UpdatePrompt() end)
+        page:HookScript('OnHide', function() UI.UpdatePrompt() end)
+    end
     UI.Paint()
 end
 
+---------------------------------------------------------------------------------------------
+-- Delete next prompt: a small button shown while a run waits and the page is not open (Auto
+-- mostly). Left-click deletes the next stack (one per click), right-click stops, Shift-drag moves.
+---------------------------------------------------------------------------------------------
+local prompt
+local function promptPos()
+    local m = D.ModuleDB()
+    if type(m.prompt) ~= 'table' then m.prompt = {} end
+    return m.prompt
+end
+local function makePrompt()
+    local g = gold()
+    local f = CreateFrame('Button', 'NgcDestroyerPrompt', UIParent, 'BackdropTemplate')
+    f:SetSize(260, 44)
+    f:SetFrameStrata('HIGH')
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    local pos = promptPos()
+    f:SetPoint(pos.point or 'CENTER', UIParent, pos.point or 'CENTER', pos.x or 0, pos.y or 180)
+    skin(f, theme().bg, {g[1], g[2], g[3], .9})
+    f.icon = f:CreateTexture(nil, 'ARTWORK'); f.icon:SetSize(32, 32); f.icon:SetPoint('LEFT', 6, 0)
+    try(f.icon, 'SetTexCoord', .07, .93, .07, .93)
+    f.title = label(f, '', 46, -6, 206, 12); try(f.title, 'SetWordWrap', false)
+    f.sub = dim(label(f, '', 46, -24, 206, 11)); try(f.sub, 'SetWordWrap', false)
+    try(f, 'SetHighlightTexture', WHITE)
+    local hl = try(f, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .06) end
+    f:RegisterForClicks('LeftButtonUp', 'RightButtonUp')
+    f:RegisterForDrag('LeftButton')
+    f:SetScript('OnDragStart', function(self) if IsShiftKeyDown and IsShiftKeyDown() then self.moving = true; self:StartMoving() end end)
+    f:SetScript('OnDragStop', function(self)
+        if not self.moving then return end
+        self.moving = nil
+        self:StopMovingOrSizing()
+        local point, _, _, x, y = self:GetPoint(1)
+        local p = promptPos(); p.point, p.x, p.y = point, x, y
+        self.movedAt = GetTime and GetTime() or 0
+    end)
+    -- the click itself is the hardware event the delete needs
+    f:SetScript('OnClick', function(self, mouse)
+        if self.movedAt and GetTime and GetTime() - self.movedAt < .3 then return end
+        if mouse == 'RightButton' then D.Stop() else D.DeleteNext() end
+    end)
+    hover(f, 'Delete next', {'Click: delete this stack (the game needs one click per stack).',
+        'Right-click: stop.', 'Shift-drag: move.'})
+    f:Hide()
+    return f
+end
+function UI.UpdatePrompt()
+    local pageOpen = UI.page and try(UI.page, 'IsVisible')
+    local run, plan = D.run, D.plan
+    if not run or pageOpen then
+        if prompt then prompt:Hide() end
+        return
+    end
+    prompt = prompt or makePrompt()
+    local st = plan and plan.next
+    if st then
+        local _, _, icon = itemData(st.id)
+        try(prompt.icon, 'SetTexture', icon or QUESTION)
+        prompt.title:SetText(('Delete next: %s \195\151%d'):format(D.ItemLink(st.id, st.link):gsub('[%[%]]', ''), st.count))
+    else
+        try(prompt.icon, 'SetTexture', D.ICON)
+        prompt.title:SetText('NgcDestroyer')
+    end
+    local free = plan and ('Free slots %d / %d'):format(plan.free, plan.target) or ''
+    prompt.sub:SetText(('%s%s%s'):format(D.StatusText(), free ~= '' and ' \194\183 ' or '', free))
+    prompt:Show()
+end
+
 D.OnChange(function(what)
-    if what == 'items' or what == 'state' or what == 'plan' or what == 'rules' or what == 'settings' then UI.Paint() end
+    if what == 'items' or what == 'state' or what == 'plan' or what == 'rules' or what == 'settings' then
+        UI.Paint()
+        UI.UpdatePrompt()
+    end
 end)
 
 if API and API.RegisterModule then
@@ -535,8 +625,13 @@ if API and API.RegisterModule then
         shortcut = {label = 'Destroyer', action = 'Open bag cleanup', Open = function() return API.Open('destroyer') end}})
 end
 
+-- Only a new key in SlashCmdList: never assign the global SlashCmdList itself (even to the same
+-- table). That write taints the variable, and Blizzard's chat/macro code reads it when it runs any
+-- non-secure slash command (ChatFrameUtil.ImportAllListsToHash), e.g. /tm from a macro button:
+-- the protected SetRaidTarget then got blocked and blamed on this addon.
 SLASH_NGCDESTROYER1, SLASH_NGCDESTROYER2 = '/ngcd', '/ngcdestroyer'
-SlashCmdList = SlashCmdList or {}
-SlashCmdList.NGCDESTROYER = function()
-    if API and API.Open then API.Open('destroyer') end
+if SlashCmdList then
+    SlashCmdList.NGCDESTROYER = function()
+        if API and API.Open then API.Open('destroyer') end
+    end
 end
