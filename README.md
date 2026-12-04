@@ -1,0 +1,61 @@
+# NgcDestroyer
+
+An [NgcFarm](../NgcFarm) module (sidebar → **Modules → NgcDestroyer**) that deletes the items **you
+list** from your bags to keep a number of free bag slots. Nothing off the list is ever touched.
+
+## Use
+
+- **Add an item**: drop it from your bags on the `+` slot (or on the list), Shift-click it while the
+  box has the focus, or type its item ID. Adding an item that is already listed selects it.
+- **Keep**: pieces that always stay in your bags (all your carried bags, this character; never bank,
+  mail or other characters). `0` = every piece may go. Whole stacks only: a stack goes only when
+  `pieces in bags − stack ≥ Keep`. Stacks are never split.
+- **Order**: *Manual* (top of the list first, ▲/▼), *AH price* or *Vendor price* (cheapest per piece
+  first, NgcFarm's own prices and source from NgcFarm Settings; no price = last; equal prices keep
+  the manual order). The manual order is kept while a price order is shown.
+  Within one item the smallest qualifying stack goes first.
+- **Free slots** (default 1): free slots to keep in your ordinary bags.
+- **Clean up**: one run until Free slots is reached (or nothing more may go). **Stop** ends it.
+- **Auto** (off by default, per character): a run starts by itself whenever free slots drop below
+  the target, and ends at the target.
+- `/ngcd` opens the page.
+
+## How deleting works
+
+`DeleteCursorItem` needs a real key press or mouse click, so a run deletes **one stack per input**
+(any key, a click in the game world or on the page; the Clean up click deletes the first one), at
+most every 0.3 s. Keys are passed on to the game. Between inputs the status shows
+*Waiting for input*. No timers delete and no input is simulated (same model as auto-dispose-forever).
+
+Before every delete the bags are scanned again: run still on, free slots, the rule and Keep, the
+stack's item, count and slot, its lock, and an empty cursor (also no spell waiting for a target, no
+repair mode). The stack is picked up, the cursor is checked to hold that item, then deleted. It is
+counted only when the bags show the stack gone; a delete the game refuses puts the stack back, and
+three failures in a row stop the run. Bags are read on events (`BAG_UPDATE_DELAYED`,
+`ITEM_LOCK_CHANGED` during a run), never every frame.
+
+## Special bags
+
+The target counts ordinary bags only. Free slots of profession bags, quivers, soul bags and the
+reagent bag are not free space for everything, and deleting a stack there frees no ordinary slot, so
+stacks are taken from ordinary bags only. Pieces in special bags still count for Keep. The Free
+slots tooltip shows each special bag.
+
+## Baganator (optional)
+
+With Baganator loaded (also later), a corner widget marks the next stack in **red** and the other
+qualifying stacks of that item in **orange**, while a run is on or Auto is on. The marks are the
+engine's own plan (Keep, order, ordinary bags). Without Baganator nothing changes.
+
+## Saved data
+
+`NgcFarmDB.modules.destroyer` (account): `rules = {{id, keep}}` in manual order, `order`,
+`freeSlots`; `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
+
+## Development
+
+- `python3 -m unittest tools/test_destroyer.py` — engine and page with a mocked WoW API (Lua 5.1).
+- `python3 -m unittest tools/test_with_ngcfarm.py` — the page inside NgcFarm's own window test harness
+  (needs an NgcFarm checkout next to this one, or `$NGCFARM`).
+- `python3 tools/make_icon.py <NgcFarm>/curseforge/logo.png` — Media textures.
+- `python3 tools/build_release.py` — `release/NgcDestroyer-<version>.zip`.
