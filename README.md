@@ -11,11 +11,15 @@ list** from your bags to keep a number of free bag slots. Nothing off the list i
   mail or other characters). `0` = every piece may go. Whole stacks only: a stack goes only when
   `pieces in bags − stack ≥ Keep`. Stacks are never split.
 - **Order**: *Manual* (top of the list first, ▲/▼), *AH price* or *Vendor price* (cheapest per piece
-  first, NgcFarm's own prices and source from NgcFarm Settings; no price = last; equal prices keep
-  the manual order). The manual order is kept while a price order is shown.
+  first, NgcFarm's own prices and source from NgcFarm Settings; items without a price go **first**;
+  equal prices and unpriced items keep the manual order). The manual order is kept while a price
+  order is shown. The list is the deleting order: the next item has a red bar, items nothing of may
+  go now (Keep, or no stack in ordinary bags) are dimmed.
   Within one item the smallest qualifying stack goes first.
 - **Free slots** (default 1): free slots to keep in your ordinary bags.
 - **Clean up**: one run until Free slots is reached (or nothing more may go). **Stop** ends it.
+- **Clean bags now**: one run that deletes every listed stack Keep allows, whatever Free slots says
+  (also when the target is already reached). Ends when nothing qualifies (*Bags cleaned*) or on Stop.
 - **Auto** (off by default, per character): a run starts by itself whenever free slots drop below
   the target, and ends at the target.
 - **Report deleted items** (on by default, account): one line in your own chat window for each

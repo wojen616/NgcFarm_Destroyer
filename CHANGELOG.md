@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 (2026-12-04)
+- AH price / Vendor price: items without a price go first, then the cheapest (stable order between
+  unpriced items and at equal prices). A vendor price of 0 counts as no price and shows "—".
+- The list shows the deleting order: a red bar on the next item, items Keep (or ordinary bags) leave
+  nothing of are dimmed; the Baganator marks follow the same plan.
+- New "Clean bags now": deletes every qualifying listed stack whatever Free slots says, Keep always
+  holds; same run, checks and one-stack-per-input as Clean up; ends when nothing qualifies (Bags
+  cleaned) or on Stop. Free slots and Auto stay as they are. Reported in chat like the others.
+- Last run line names the mode (Clean up, Auto, Clean bags now).
+
 ## 1.0.0 (2026-12-04)
 - First version: NgcFarm module page (Modules → NgcDestroyer) with its own icon.
 - Rules by item ID (drop, Shift-click link, item ID; a duplicate selects the listed item), Keep per item,

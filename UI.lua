@@ -202,7 +202,18 @@ local function newRow(list, i)
     end)
     r.iconButton:SetScript('OnLeave', hideTip)
     dropTarget(r.iconButton)
+    r.nextBar = r:CreateTexture(nil, 'ARTWORK'); r.nextBar:SetSize(3, ROW - 4); place(r.nextBar, 'LEFT', 0, 0)
+    try(r.nextBar, 'SetColorTexture', 1, .1, .1, 1); r.nextBar:Hide()
     r.name = label(r, '', COL.name, -6, COL.bags - COL.name - 50, 13)
+    r.nameHit = CreateFrame('Frame', nil, r); r.nameHit:SetSize(COL.bags - COL.name - 50, ROW); place(r.nameHit, 'TOPLEFT', COL.name, 0)
+    try(r.nameHit, 'EnableMouse', true)
+    hover(r.nameHit, function()
+        local rule, plan = r.rule, D.plan
+        if not (rule and plan) then return nil end
+        if plan.rule and plan.rule.id == rule.id then return 'Next to delete', {'Smallest stack Keep allows goes first.'} end
+        if (plan.eligible[rule.id] or 0) == 0 then return 'Nothing to delete', {'Keep, or no stack in ordinary bags.'} end
+        return 'Waiting its turn', {'Items above it go first.'}
+    end)
     try(r.name, 'SetWordWrap', false); try(r.name, 'SetHeight', 15)
     r.count = label(r, '', COL.bags - 20, -7, 60, 12); try(r.count, 'SetJustifyH', 'RIGHT')
     r.keep = edit(r, COL.keep, -2, 52, true)
@@ -296,6 +307,7 @@ local STATUS_TIPS = {
     stopped = 'Stopped by you.',
     autooff = 'Auto was turned off.',
     unreadable = 'The game does not show bag contents now.',
+    done = 'Every listed stack that Keep allows is gone.',
 }
 
 local function paintRows(page)
@@ -322,6 +334,10 @@ local function paintRows(page)
             setEnabled(row.up, manual and e.index > 1)
             setEnabled(row.down, manual and e.index < #ordered)
             if D.selected == id then row.sel:Show() else row.sel:Hide() end
+            -- the list in deleting order: red bar = next item; dimmed = nothing of it may go now
+            local isNext = plan and plan.rule and plan.rule.id == id
+            if isNext then row.nextBar:Show() else row.nextBar:Hide() end
+            try(row.name, 'SetAlpha', plan and (plan.eligible[id] or 0) == 0 and .45 or 1)
             row:Show()
         else
             row:Hide()
@@ -351,18 +367,19 @@ function UI.Paint()
     paintRows(page)
     local plan = D.plan
     if plan then
-        local hex = plan.need and RED_HEX or GREEN_HEX
+        local hex = plan.free < plan.target and RED_HEX or GREEN_HEX
         page.free:SetText(('Free slots: |cff%s%d|r / %d'):format(hex, plan.free, plan.target))
     else
         page.free:SetText('Free slots: —')
     end
     local key = D.status
     page.status:SetText(('|cff%s%s|r'):format(STATUS_HEX[key] or 'e0e0e0', D.StatusText()))
-    setEnabled(page.clean, not D.run)
+    setEnabled(page.clean, not (D.run and D.run.mode == 'manual'))
+    setEnabled(page.cleanAll, not (D.run and D.run.mode == 'all'))
     setEnabled(page.stop, D.run ~= nil)
     local last = D.last
     if last then
-        page.last:SetText(('Last run: %d stack%s, %d item%s%s'):format(last.stacks, last.stacks == 1 and '' or 's',
+        page.last:SetText(('Last run (%s): %d stack%s, %d item%s%s'):format(D.MODE_NAMES[last.mode] or last.mode, last.stacks, last.stacks == 1 and '' or 's',
             last.items, last.items == 1 and '' or 's', D.run == last and ' (running)' or ''))
     else
         page.last:SetText('Last run: —')
@@ -487,14 +504,16 @@ function UI.Build(page)
     page.freeHit = CreateFrame('Frame', nil, page); page.freeHit:SetSize(170, 20); place(page.freeHit, 'TOPLEFT', 22, by - 2)
     try(page.freeHit, 'EnableMouse', true)
     hover(page.freeHit, freeTip)
-    page.status = label(page, '', 200, by - 6, 290, 13)
+    page.status = label(page, '', 200, by - 6, 190, 13)
     try(page.status, 'SetWordWrap', false)
-    page.statusHit = CreateFrame('Frame', nil, page); page.statusHit:SetSize(290, 20); place(page.statusHit, 'TOPLEFT', 200, by - 2)
+    page.statusHit = CreateFrame('Frame', nil, page); page.statusHit:SetSize(190, 20); place(page.statusHit, 'TOPLEFT', 200, by - 2)
     try(page.statusHit, 'EnableMouse', true)
     hover(page.statusHit, function() return D.StatusText(), {STATUS_TIPS[D.status] or ''} end)
-    page.clean = button(page, 'Clean up', 520, by - 2, 110, function() D.CleanUp(); UI.Paint() end)
+    page.clean = button(page, 'Clean up', 400, by - 2, 100, function() D.CleanUp(); UI.Paint() end)
     hover(page.clean, 'Clean up', {'Deletes listed stacks until Free slots is reached.', 'One stack per key press or click.'})
-    page.stop = button(page, 'Stop', 638, by - 2, 110, function() D.Stop(); UI.Paint() end)
+    page.cleanAll = button(page, 'Clean bags now', 506, by - 2, 130, function() D.CleanAll(); UI.Paint() end)
+    hover(page.cleanAll, 'Clean bags now', {'Deletes all listed items from your bags, respecting Keep. Ignores the free-slot target.'})
+    page.stop = button(page, 'Stop', 642, by - 2, 102, function() D.Stop(); UI.Paint() end)
     hover(page.stop, 'Stop', {'Ends the clean up now.'})
     page.last = label(page, '', 22, by - 34, 600, 12)
 

@@ -303,14 +303,14 @@ test('rule removed or Keep raised while waiting', function()
     ok(bags[0].items[2] and bags[0].items[3], 'stacks still in bags')
 end)
 
-test('AH price order: cheapest first, no price last, ties keep the manual order', function()
+test('AH price order: no price first, then cheapest, ties keep the manual order', function()
     reset({})
     for _, id in ipairs({3371, 4306, 765, 2447, 1205}) do rule(id) end
     ah[1205] = 30                                    -- same as Peacebloom (2447)
     D.SetOrder('ah')
     local order = {}
     for _, e in ipairs(D.OrderedRules()) do order[#order + 1] = e.rule.id end
-    eq(table.concat(order, ','), '2447,1205,765,4306,3371', 'ah order')
+    eq(table.concat(order, ','), '3371,2447,1205,765,4306', 'ah order')
     ah[1205] = nil
     D.SetOrder('vendor')
     order = {}
@@ -325,9 +325,10 @@ end)
 test('AH order decides what goes first in a run', function()
     reset(full({{id = 4306, n = 2}, {id = 2589, n = 10}, {id = 3371, n = 1}}))
     rule(4306); rule(3371); rule(2589)
-    D.SetOrder('ah')                                 -- linen 50 < silk 300 < vial (no price)
-    D.CleanUp(); confirm()
-    eq(deletedIDs(), '2589x10')
+    D.SetOrder('ah')                                 -- vial (no price) first, then linen 50 < silk 300
+    D.SetFreeSlots(3)
+    D.CleanUp(); confirm(); step(); confirm(); step(); confirm()
+    eq(deletedIDs(), '3371x1,2589x10,4306x2', 'no price first, then cheapest')
 end)
 
 test('manual order: up and down', function()
@@ -669,6 +670,101 @@ test('Report: a link that already has its colour is used as it is', function()
     eq(D.ItemLink(4306, '|cff1eff00|Hitem:4306::|h[Silk Cloth]|h|r'), '|cff1eff00|Hitem:4306::|h[Silk Cloth]|h|r')
     eq(D.ItemLink(4306, '|Hitem:4306|h[Silk Cloth]|h'), '|cffffffff|Hitem:4306|h[Silk Cloth]|h|r')
     eq(D.ItemLink(1, nil), 'item:1')
+end)
+
+test('no price first: several unpriced items keep their manual order; vendor 0 is no price', function()
+    reset({})
+    for _, id in ipairs({4306, 1205, 3371, 765}) do rule(id) end
+    vendor[3371] = 0
+    D.SetOrder('vendor')                              -- 1205 has 25, 4306 37, 765 10; 3371 = 0 -> no price
+    local order = {}
+    for _, e in ipairs(D.OrderedRules()) do order[#order + 1] = e.rule.id .. '=' .. tostring(e.price) end
+    eq(table.concat(order, ','), '3371=nil,765=10,1205=25,4306=37')
+    ah[1205] = nil
+    D.SetOrder('ah')
+    order = {}
+    for _, e in ipairs(D.OrderedRules()) do order[#order + 1] = e.rule.id end
+    eq(table.concat(order, ','), '1205,3371,765,4306', 'unpriced in manual order, then cheapest')
+    eq(D.UI.ShortMoney(nil), '|cff8f8f94—|r', 'no price shown as a dash')
+    vendor[3371] = 1
+end)
+
+test('list order = deleting order: next item marked, items Keep blocks dimmed, Baganator marks follow', function()
+    reset(full({{id = 3371, n = 1}, {id = 2589, n = 10}, {id = 4306, n = 2}}))
+    rule(4306); rule(3371, 1); rule(2589)
+    D.SetOrder('ah')                                  -- 3371 first (no price) but Keep 1 blocks it
+    D.SetAuto(true)
+    local plan = D.plan
+    eq(plan.rule.id, 2589, 'next after the blocked unpriced item')
+    eq(plan.eligible[3371], 0)
+    local marks = D.Marks()
+    eq(marks['0:2'].mark, 'next')
+    local page = CreateFrame('Frame')
+    registered.Build(page, NgcFarmAPI)
+    D.UI.Paint()
+    eq(page.list.rows[1].rule.id, 3371); eq(page.list.rows[2].rule.id, 2589)
+    eq(page.list.rows[2].nextBar.shown, true); eq(page.list.rows[1].nextBar.shown, false)
+    D.SetAuto(false)
+end)
+
+test('Clean bags now: works with the target reached, deletes every qualifying stack, Keep holds', function()
+    reset({[0] = {slots = 8, items = {{id = 2589, n = 20}, {id = 2589, n = 5}, {id = 2589, n = 12}, {id = 4306, n = 3}, {id = 765, n = 4}}}})
+    rule(2589, 20); rule(765); rule(118)
+    D.SetFreeSlots(1)                                 -- 3 free already: Clean up does nothing
+    eq(D.CleanUp(), false); eq(D.status, 'target')
+    local autoBefore, slotsBefore = D.AutoOn(), D.FreeSlots()
+    eq(D.CleanAll(), true)
+    eq(D.run.mode, 'all')
+    confirm(); eq(D.status, 'waiting', 'waits for input, not done at the target')
+    for _ = 1, 4 do step(); confirm() end
+    eq(deletedIDs(), '2589x5,2589x12,765x4')
+    eq(D.run, nil); eq(D.status, 'done')
+    local left = 0
+    for _, it in pairs(bags[0].items) do if it.id == 2589 then left = left + it.n end end
+    eq(left, 20, 'Keep kept')
+    ok(bags[0].items[4] and bags[0].items[4].id == 4306, 'unlisted silk untouched')
+    eq(D.AutoOn(), autoBefore); eq(D.FreeSlots(), slotsBefore, 'settings unchanged')
+    eq(D.last.mode, 'all'); eq(D.last.stacks, 3); eq(D.last.items, 21)
+end)
+
+test('Clean bags now: Keep = 0 takes all stacks, reports each, Stop cancels', function()
+    reset({[0] = {slots = 8, items = {{id = 2589, n = 20}, {id = 2589, n = 5}, {id = 2589, n = 12}}}})
+    rule(2589)
+    local n = #chat
+    D.CleanAll(); confirm()
+    step(); confirm()
+    eq(#chat, n + 2, 'confirmed deletes reported')
+    eq(chat[#chat], '|cffd9a06b[NgcDestroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\15112')
+    D.Stop()
+    step(); click()
+    eq(deletedIDs(), '2589x5,2589x12', 'nothing after Stop')
+    eq(D.status, 'stopped')
+    D.CleanAll(); confirm()
+    eq(deletedIDs(), '2589x5,2589x12,2589x20', 'Keep 0: all stacks')
+    eq(D.status, 'done')
+end)
+
+test('Clean bags now: nothing qualifies -> reason, no run; Clean up and Auto still stop at the target', function()
+    reset({[0] = {slots = 4, items = {{id = 2589, n = 5}}}})
+    rule(2589, 5)
+    eq(D.CleanAll(), false); eq(D.status, 'keep'); eq(D.run, nil)
+    -- Auto running: Clean bags now takes over the same run, and Auto later stops at the target again
+    reset(full({{id = 2589, n = 5}, {id = 2589, n = 6}, {id = 2589, n = 7}, {id = 4306, n = 3}}))
+    rule(2589)
+    D.SetAuto(true)
+    local run = D.run
+    D.CleanAll()
+    eq(D.run, run, 'one run, not two'); eq(run.mode, 'all')
+    confirm(); step(); confirm(); step(); confirm()
+    eq(deletedIDs(), '2589x5,2589x6,2589x7'); eq(D.status, 'done')
+    bags[0].items[1] = {id = 2589, n = 1}; bags[0].items[2] = {id = 2589, n = 2}; bags[0].items[3] = {id = 2589, n = 3}
+    bags[0].items[5] = nil
+    bags[0].items[4] = {id = 4306, n = 3}
+    fire('BAG_UPDATE_DELAYED')
+    ok(D.run and D.run.mode == 'auto', 'auto run')
+    step(); confirm()
+    eq(D.status, 'target', 'Auto stops at the target'); eq(deletedIDs(), '2589x5,2589x6,2589x7,2589x1')
+    D.SetAuto(false)
 end)
 
 local passed, failed = 0, {}

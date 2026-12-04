@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: NgcDestroyer
 ## Notes: NgcFarm module: deletes the items you list from your bags to keep free bag slots (Keep, order by price, Clean up, Auto).
-## Version: 1.0.0
+## Version: 1.1.0
 ## Dependencies: NgcFarm
 ## OptionalDeps: Baganator
 ## IconTexture: Interface\AddOns\NgcDestroyer\Media\destroyer

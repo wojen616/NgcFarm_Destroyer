@@ -12,7 +12,7 @@ local _, ns = ...
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.0.0'}
+local D = {VERSION = '1.1.0'}
 ns.D = D
 _G.NgcDestroyer = D
 
@@ -26,7 +26,9 @@ D.ORDERS = {'manual', 'ah', 'vendor'}
 D.ORDER_NAMES = {manual = 'Manual', ah = 'AH price', vendor = 'Vendor price'}
 D.STATUS = {ready = 'Ready', waiting = 'Waiting for input', cleaning = 'Cleaning', target = 'Target reached',
     none = 'No eligible items', keep = 'Keep limit reached', locked = 'Item locked', cursor = 'Cursor busy',
-    failed = 'Delete failed', stopped = 'Stopped', below = 'Below target', autooff = 'Auto off', unreadable = 'Bags unreadable'}
+    failed = 'Delete failed', stopped = 'Stopped', below = 'Below target', autooff = 'Auto off', unreadable = 'Bags unreadable',
+    done = 'Bags cleaned'}
+D.MODE_NAMES = {manual = 'Clean up', auto = 'Auto', all = 'Clean bags now'}
 
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
 local function now() return GetTime and GetTime() or 0 end
@@ -283,7 +285,7 @@ function D.UnitPrices(id)
     local ok, q = pcall(P.Quote, id, 1, nil, 0)
     if not ok or type(q) ~= 'table' then return nil, nil end
     local ah = type(q.marketUnit) == 'number' and q.marketUnit > 0 and q.marketUnit or nil
-    local vendor = type(q.vendorUnit) == 'number' and q.vendorUnit >= 0 and q.vendorUnit or nil
+    local vendor = type(q.vendorUnit) == 'number' and q.vendorUnit > 0 and q.vendorUnit or nil   -- 0 = no vendor price
     return ah, vendor
 end
 function D.PricesAvailable()
@@ -291,8 +293,9 @@ function D.PricesAvailable()
     return P and type(P.Quote) == 'function' or false
 end
 
--- The rules in deleting order: {rule, index (manual position), price}. Price orders go up from the
--- cheapest; items without a price go last; equal prices keep the manual order (stable).
+-- The rules in deleting order: {rule, index (manual position), price}. Price orders: items without a
+-- price first, then from the cheapest up; between items without a price and at equal prices the
+-- manual order stays (stable).
 function D.OrderedRules(order)
     order = order or D.Order()
     local out = {}
@@ -303,7 +306,7 @@ function D.OrderedRules(order)
             if order == 'ah' then e.price = ah else e.price = vendor end     -- (no "and/or": nil stays nil)
         end
         table.sort(out, function(a, b)
-            if (a.price == nil) ~= (b.price == nil) then return a.price ~= nil end
+            if (a.price == nil) ~= (b.price == nil) then return a.price == nil end
             if a.price and a.price ~= b.price then return a.price < b.price end
             return a.index < b.index
         end)
@@ -313,7 +316,8 @@ end
 
 ---------------------------------------------------------------------------------------------
 -- The plan: what the engine deletes next. Pure: decided from a scan and the rules.
---   plan.need     free ordinary slots < target
+--   plan.need     free ordinary slots < target (always true for Clean bags now: plan.all)
+--   plan.eligible [itemID] = qualifying stacks (the list shows items without any dimmed)
 --   plan.next     the stack to delete next (smallest qualifying stack of the first listed item
 --                 that has one), plan.same = the other qualifying stacks of that item
 --   plan.reason   when there is no next stack: 'locked' (one would qualify but is locked),
@@ -326,11 +330,12 @@ local function smaller(a, b)
     if a.bag ~= b.bag then return a.bag < b.bag end
     return a.slot < b.slot
 end
-function D.Plan(scan, ordered)
+function D.Plan(scan, ordered, all)
     scan = scan or D.Scan()
     ordered = ordered or D.OrderedRules()
     local target = D.FreeSlots()
-    local plan = {scan = scan, target = target, free = scan.free, need = scan.free < target, same = {}, candidates = 0}
+    local plan = {scan = scan, target = target, free = scan.free, need = all or scan.free < target, all = all or nil,
+        same = {}, candidates = 0, eligible = {}}
     local byId = {}
     for _, st in ipairs(scan.stacks) do
         if st.general then
@@ -356,6 +361,7 @@ function D.Plan(scan, ordered)
                 end
             end
             plan.candidates = plan.candidates + #ok
+            plan.eligible[e.rule.id] = #ok
             if #ok > 0 and not plan.next then
                 plan.next, plan.rule = ok[1], e.rule
                 for i = 2, #ok do plan.same[#plan.same + 1] = ok[i] end
@@ -368,7 +374,8 @@ function D.Plan(scan, ordered)
 end
 
 ---------------------------------------------------------------------------------------------
--- The engine. D.run = the one run (Clean up or Auto), D.pending = a delete waiting for the bags.
+-- The engine. D.run = the one run (Clean up, Auto or Clean bags now: run.mode manual, auto, all),
+-- D.pending = a delete waiting for the bags.
 ---------------------------------------------------------------------------------------------
 D.status = 'ready'
 function D.SetStatus(key)
@@ -397,11 +404,16 @@ function D.Start(mode)
 end
 
 local FINISH = {target = 'target', keep = 'keep', none = 'none', failed = 'failed', stopped = 'stopped',
-    autooff = 'autooff', unreadable = 'unreadable'}
+    autooff = 'autooff', unreadable = 'unreadable', done = 'done'}
+-- The plan the current run works by: Clean bags now ignores the Free slots target.
+local function planFor(scan) return D.Plan(scan, nil, D.run ~= nil and D.run.mode == 'all') end
+-- No stack left: Clean bags now is done; the others say why.
+local function finishEmpty(plan) D.Finish(D.run and D.run.mode == 'all' and 'done' or plan.reason) end
 function D.Finish(reason)
     local run = D.run
     D.run = nil
     if run then run.reason = reason end
+    if D.plan and D.plan.all then D.plan = D.Plan(D.plan.scan) end     -- back to the target's plan (marks, list)
     D.resultFree = D.plan and D.plan.free
     D.status = FINISH[reason] or 'ready'
     D.Notify('state')
@@ -477,7 +489,7 @@ end
 function D.Evaluate(why)
     local scan = D.Scan()
     if D.pending then D.CheckPending(scan) end
-    local plan = D.Plan(scan)
+    local plan = planFor(scan)
     D.plan = plan
     if D.run then
         if plan.reason == 'unreadable' then
@@ -485,7 +497,7 @@ function D.Evaluate(why)
         elseif not plan.need then
             if not D.pending then D.Finish('target') end
         elseif not plan.next and not D.pending and plan.reason ~= 'locked' then
-            D.Finish(plan.reason)
+            finishEmpty(plan)
         else
             D.SetStatus(runStatus(plan))
         end
@@ -508,7 +520,7 @@ function D.Evaluate(why)
         end
     end
     D.Notify('plan')
-    return plan
+    return D.plan
 end
 
 -- One step of a run. Called on a real key press or mouse click (and by the Clean up button):
@@ -527,13 +539,13 @@ function D.OnHardwareInput()
     lastAttempt = t                            -- also a check that finds nothing waits 0.3 s: no scan per key
     if cursorBusy() then D.SetStatus('cursor'); return end
     local scan = D.Scan()
-    local plan = D.Plan(scan)
+    local plan = planFor(scan)
     D.plan = plan
     if plan.reason == 'unreadable' then D.SetStatus('unreadable'); return end
     if not plan.need then D.Finish('target'); return end
     local st = plan.next
     if not st then
-        if plan.reason == 'locked' then D.SetStatus('locked') else D.Finish(plan.reason) end
+        if plan.reason == 'locked' then D.SetStatus('locked') else finishEmpty(plan) end
         return
     end
     -- the slot again, right before the pickup: same item, same count, not locked
@@ -576,6 +588,27 @@ function D.CleanUp()
     else
         D.Start('manual')
     end
+    D.OnHardwareInput()
+    return true
+end
+
+-- Clean bags now: every qualifying listed stack, whatever Free slots says; Keep always holds. The
+-- same run and checks as Clean up (one stack per input); it ends when no stack qualifies or on Stop.
+-- Free slots and Auto stay as they are.
+function D.CleanAll()
+    local scan = D.Scan()
+    if D.pending then D.CheckPending(scan) end
+    local plan = D.Plan(scan, nil, true)
+    if plan.reason == 'unreadable' then D.SetStatus('unreadable'); return false end
+    if not D.run and not plan.next and plan.reason ~= 'locked' then
+        D.plan = D.Plan(scan)
+        D.resultFree = plan.free
+        D.SetStatus(plan.reason)
+        return false
+    end
+    if D.run then D.run.mode = 'all' else D.Start('all') end
+    D.plan = plan
+    D.SetStatus(runStatus(plan))
     D.OnHardwareInput()
     return true
 end
