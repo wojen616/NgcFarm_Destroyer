@@ -56,6 +56,13 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     assert(o[1].rule.id == 4306 and o[1].price == 300 and o[2].price == 900, 'NgcFarm AH prices')
     assert(page.list.rows[1].rule.id == 4306)
     assert(page.free:GetText():find('Free slots', 1, true) and page.status:GetText():find('Below target', 1, true), page.status:GetText())
+    -- NgcFarm 3.4: the session window icon "Destroyer — Open bag cleanup" opens this page only.
+    local sc = ns.Modules.Shortcut and ns.Modules.Shortcut('destroyer')
+    if sc then
+        assert(sc.label == 'Destroyer' and sc.action == 'Open bag cleanup' and sc.state == 'ready', 'shortcut')
+        panel.tabs.history.scripts.OnClick()
+        assert(ns.Modules.OpenShortcut('destroyer') == true and panel.tab == 'module:destroyer', 'opens the page')
+    end
 end)
 '''
 

@@ -174,6 +174,23 @@ test('registers as an NgcFarm module with its icon', function()
     ok(type(registered.Build) == 'function' and type(registered.OnShow) == 'function', 'callbacks')
 end)
 
+test('NgcFarm 3.4 shortcut: Destroyer / Open bag cleanup opens the page only', function()
+    local sc = registered.shortcut
+    ok(sc and sc.label == 'Destroyer' and sc.action == 'Open bag cleanup' and type(sc.Open) == 'function', 'shortcut')
+    local toc = assert(io.open('NgcDestroyer.toc', 'rb')):read('*a')
+    ok(toc:find('## X-NgcFarm-Module: destroyer', 1, true) and toc:find('## X-NgcFarm-Name: Destroyer', 1, true), 'TOC fields')
+    local openedId
+    local open = NgcFarmAPI.Open
+    NgcFarmAPI.Open = function(id) openedId = id; return true end
+    local deleted = 0
+    local pick = _G.C_Container and C_Container.PickupContainerItem
+    local del = _G.DeleteCursorItem
+    _G.DeleteCursorItem = function() deleted = deleted + 1 end
+    ok(sc.Open() == true and openedId == 'destroyer' and deleted == 0, 'opens, deletes nothing')
+    _G.DeleteCursorItem = del
+    NgcFarmAPI.Open = open
+end)
+
 test('Keep = 0: smallest stack first, stops at the target', function()
     reset(full({{id = 2589, n = 20}, {id = 2589, n = 5}, {id = 2589, n = 12}, {id = 4306, n = 3}}))
     rule(2589)

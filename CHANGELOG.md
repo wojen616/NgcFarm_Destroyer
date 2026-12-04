@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (2026-12-04)
+- Shortcut for NgcFarm 3.4's session window ("Destroyer — Open bag cleanup"): opens this page only,
+  never Clean up or a deletion. TOC fields `X-NgcFarm-Module: destroyer`, `X-NgcFarm-Name`,
+  `X-NgcFarm-Action` (older NgcFarm versions ignore them).
+
 ## 1.1.0 (2026-12-04)
 - AH price / Vendor price: items without a price go first, then the cheapest (stable order between
   unpriced items and at equal prices). A vendor price of 0 counts as no price and shows "—".

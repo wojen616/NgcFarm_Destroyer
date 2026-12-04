@@ -530,7 +530,9 @@ end)
 if API and API.RegisterModule then
     API.RegisterModule({id = 'destroyer', name = 'NgcDestroyer', icon = D.ICON,
         description = 'Deletes the items you list to keep free bag slots.',
-        Build = UI.Build, OnShow = UI.Refresh})
+        Build = UI.Build, OnShow = UI.Refresh,
+        -- NgcFarm 3.4: the icon in the session window opens this page only (no Clean up, no deleting).
+        shortcut = {label = 'Destroyer', action = 'Open bag cleanup', Open = function() return API.Open('destroyer') end}})
 end
 
 SLASH_NGCDESTROYER1, SLASH_NGCDESTROYER2 = '/ngcd', '/ngcdestroyer'
