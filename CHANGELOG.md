@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.0 (2026-12-06)
+- **Include all gray items** (setting, on by default; a saved off stays off): besides the items on
+  your list, gray (poor quality) items qualify for Clean up, Clean bags now, Auto and the offer,
+  without being written into the list. Quality is read while scanning; unknown item data is never
+  gray. A listed gray item counts once (its rule and Keep). Off: only the list.
+- **Protect**: item IDs that are never deleted or offered (wins over the list and over gray).
+- One qualification (`D.Qualify`: protected → list → gray) for every place that picks a stack,
+  also the re-check right before each delete.
+- **Offer to delete cheapest trash when bags are full** (setting, on by default): when the ordinary
+  bags are full (free space in special bags does not count), one window offers the qualifying
+  stack with the lowest vendor value (price × pieces) with Delete / Cancel. Nothing is deleted
+  without the Delete click; slot, count, full bags and the choice are checked again first and a
+  changed state refreshes the offer. Unloaded prices are skipped, never 0. Cancel waits for the
+  next fill-up or Offer now / `/ngcd trash`. Turning it off closes the window.
+- Fix: the Delete next prompt showed a wrong count (×2) after the item name.
+- Tests updated for 1.3.0's click-only deleting and extended (62 cases).
+
 ## 1.3.0 (2026-12-04)
 - Fix: "NgcDestroyer has been blocked from an action only available to the Blizzard UI" when
   clicking a macro button such as RestedXP's Active Targets (`/cleartarget`, `/targetexact`,

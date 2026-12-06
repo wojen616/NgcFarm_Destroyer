@@ -1,7 +1,8 @@
 local _, ns = ...
 -- The NgcDestroyer page in the NgcFarm window (sidebar -> Modules -> NgcDestroyer), NgcFarm look
--- (NgcFarmAPI.UI). Top: Auto, Free slots, order. Middle: add an item, the rules. Bottom: free
--- slots / target, status, Clean up / Stop, the last run. Details live in short tooltips.
+-- (NgcFarmAPI.UI). Top: Auto, Free slots, order. Middle: add / protect an item, the rules, then
+-- the protected items. Bottom: free slots / target, status, Clean up / Stop, the last run, the
+-- offer when bags are full and Include all gray items. Details live in short tooltips.
 -- Deleting happens only in the OnClick handlers of the buttons here and of the Delete next prompt
 -- (one stack per click: DeleteCursorItem needs that click); the page has no input hooks.
 local D = ns.D
@@ -131,6 +132,15 @@ function UI.Add(input)
     UI.Paint()
     return true
 end
+function UI.Protect(input)
+    local ok, res, existed = D.Protect(input)
+    if not ok then addMessage(res, true); return false end
+    local name = itemData(res)
+    addMessage((name or ('item ' .. res)) .. (existed and ' is already protected.' or ' is protected: never deleted.'))
+    UI.ScrollTo(res)
+    UI.Paint()
+    return true
+end
 local function acceptDrop()
     local kind, id = GetCursorInfo()
     if kind ~= 'item' or not id then return end
@@ -210,6 +220,7 @@ local function newRow(list, i)
     r.nameHit = CreateFrame('Frame', nil, r); r.nameHit:SetSize(COL.bags - COL.name - 50, ROW); place(r.nameHit, 'TOPLEFT', COL.name, 0)
     try(r.nameHit, 'EnableMouse', true)
     hover(r.nameHit, function()
+        if r.protect then return 'Protected', {'Never deleted or offered, also when it is gray.'} end
         local rule, plan = r.rule, D.plan
         if not (rule and plan) then return nil end
         if plan.rule and plan.rule.id == rule.id then return 'Next to delete', {'Smallest stack Keep allows goes first.'} end
@@ -227,13 +238,14 @@ local function newRow(list, i)
         try(self, 'ClearFocus')
     end)
     hover(r.keep, 'Keep', {'Pieces that always stay in your bags (all bags, this character).', '0 = all may go.'})
+    r.protLabel = label(r, '|cff' .. GREEN_HEX .. 'PROTECTED|r', COL.keep - 4, -7, 110, 11); r.protLabel:Hide()
     r.price = label(r, '', COL.price, -7, 110, 12); try(r.price, 'SetJustifyH', 'RIGHT')
     r.priceHit = CreateFrame('Frame', nil, r); r.priceHit:SetSize(110, ROW); place(r.priceHit, 'TOPLEFT', COL.price, 0)
     try(r.priceHit, 'EnableMouse', true)
     hover(r.priceHit, function()
-        local rule = r.rule
-        if not rule then return nil end
-        local ah, vendor = D.UnitPrices(rule.id)
+        local id = r.rule and r.rule.id or r.protect
+        if not id then return nil end
+        local ah, vendor = D.UnitPrices(id)
         local lines = {'AH: ' .. money(ah), 'Vendor: ' .. money(vendor)}
         if not D.PricesAvailable() then lines[#lines + 1] = {'NgcFarm prices are not available.', warn = true}
         else lines[#lines + 1] = 'NgcFarm prices (source in NgcFarm Settings). No price sorts last.' end
@@ -251,8 +263,14 @@ local function newRow(list, i)
     r.remove = smallButton(r, 20, 20); place(r.remove, 'TOPLEFT', COL.x, -3)
     r.remove.text = label(r.remove, '|cffff3b3bx|r', 0, 0, 20, 13); place(r.remove.text, 'CENTER', r.remove, 'CENTER', 0, 0)
     try(r.remove.text, 'SetJustifyH', 'CENTER')
-    r.remove:SetScript('OnClick', function() if r.rule then hideTip(); D.RemoveRule(r.rule.id) end end)
-    hover(r.remove, 'Remove rule', {'Only the rule. The item stays in your bags.'})
+    r.remove:SetScript('OnClick', function()
+        if r.rule then hideTip(); D.RemoveRule(r.rule.id)
+        elseif r.protect then hideTip(); D.Unprotect(r.protect) end
+    end)
+    hover(r.remove, function()
+        if r.protect then return 'Remove protection', {'The item can be deleted again (list or gray).'} end
+        return 'Remove rule', {'Only the rule. The item stays in your bags.'}
+    end)
     r:Hide()
     return r
 end
@@ -272,7 +290,7 @@ local function makeList(parent)
     try(L, 'EnableMouseWheel', true)
     L:SetScript('OnMouseWheel', function(self, delta) self.offset = self.offset - (delta or 0) * 3; UI.Paint() end)
     for i = 1, ROWS do L.rows[i] = newRow(L, i) end
-    L.empty = dim(label(L, 'No items yet. Drag an item here from your bags.', 8, -10, LIST_W - 20, 12))
+    L.empty = dim(label(L, 'No items yet. Drag an item here from your bags. Gray items count when included.', 8, -10, LIST_W - 20, 12))
     return L
 end
 
@@ -281,6 +299,7 @@ function UI.ScrollTo(id)
     local page = UI.page
     if not page then return end
     local rows = D.OrderedRules()
+    for _, p in ipairs(D.Protected()) do rows[#rows + 1] = {rule = {id = p}} end
     for i, e in ipairs(rows) do
         if e.rule.id == id then
             local L = page.list
@@ -302,7 +321,7 @@ local STATUS_TIPS = {
     waiting = 'Click Delete next: the game deletes one stack per click.',
     cleaning = 'Waiting for the bags to confirm the delete.',
     target = 'Free slots reached the target.',
-    none = 'No listed item in your ordinary bags.',
+    none = 'No listed (or gray, if included) item in your ordinary bags.',
     keep = 'Keep stops every listed stack. No stacks are split.',
     locked = 'The next stack is locked. Waits until it is free.',
     cursor = 'You hold something on the cursor. Waits until it is empty.',
@@ -318,13 +337,18 @@ local function paintRows(page)
     local L, ordered, order = page.list, D.OrderedRules(), D.Order()
     local plan = D.plan
     local totals = plan and plan.scan.totals or {}
+    local prot = D.Protected()
+    local total = #ordered + #prot
     L.data = ordered
-    L.offset = math.max(0, math.min(L.offset, #ordered - ROWS))
+    L.offset = math.max(0, math.min(L.offset, total - ROWS))
     local manual = order == 'manual'
     for i = 1, ROWS do
-        local row, e = L.rows[i], ordered[L.offset + i]
-        row.rule = e and e.rule
+        local idx = L.offset + i
+        local row, e = L.rows[i], ordered[idx]
+        local pid = not e and prot[idx - #ordered] or nil
+        row.rule, row.protect = e and e.rule, pid
         if e then
+            row.keep:Show(); row.protLabel:Hide(); row.up:Show(); row.down:Show()
             local id = e.rule.id
             local name, link, icon = itemData(id)
             try(row.icon, 'SetTexture', icon or QUESTION)
@@ -343,16 +367,29 @@ local function paintRows(page)
             if isNext then row.nextBar:Show() else row.nextBar:Hide() end
             try(row.name, 'SetAlpha', plan and (plan.eligible[id] or 0) == 0 and .45 or 1)
             row:Show()
+        elseif pid then
+            -- a protected item: never deleted or offered; X removes the protection
+            local name, link, icon = itemData(pid)
+            try(row.icon, 'SetTexture', icon or QUESTION)
+            row.name:SetText(link and link:gsub('[%[%]]', '') or name or ('item:' .. pid))
+            local n = totals[pid] or 0
+            row.count:SetText(n > 0 and tostring(n) or ('|cff%s0|r'):format(DIM_HEX))
+            row.keep:Hide(); row.protLabel:Show(); row.up:Hide(); row.down:Hide()
+            row.price:SetText(shortMoney((D.UnitPrices(pid))))
+            if D.selected == pid then row.sel:Show() else row.sel:Hide() end
+            row.nextBar:Hide()
+            try(row.name, 'SetAlpha', 1)
+            row:Show()
         else
             row:Hide()
         end
     end
-    if #ordered == 0 then L.empty:Show() else L.empty:Hide() end
-    if #ordered > ROWS then
+    if total == 0 then L.empty:Show() else L.empty:Hide() end
+    if total > ROWS then
         local h = ROW * ROWS
-        local th = math.max(16, h * ROWS / #ordered)
+        local th = math.max(16, h * ROWS / total)
         L.thumb:SetHeight(th)
-        place(L.thumb, 'TOPRIGHT', 0, -(h - th) * L.offset / (#ordered - ROWS))
+        place(L.thumb, 'TOPRIGHT', 0, -(h - th) * L.offset / (total - ROWS))
         L.thumb:Show(); L.track:Show()
     else
         L.thumb:Hide(); L.track:Hide()
@@ -367,6 +404,9 @@ function UI.Paint()
     page.auto:SetChecked(D.AutoOn()); try(page.auto, 'Paint')
     if not try(page.slots, 'HasFocus') then page.slots:SetText(tostring(D.FreeSlots())) end
     page.report:SetChecked(D.ReportOn()); try(page.report, 'Paint')
+    page.trash:SetChecked(D.TrashOn()); try(page.trash, 'Paint')
+    page.gray:SetChecked(D.TrashIncluded()); try(page.gray, 'Paint')
+    setEnabled(page.trashNow, D.TrashOn())
     for key, b in pairs(page.orderButtons) do paintTab(b, D.Order() == key) end
     paintRows(page)
     local plan = D.plan
@@ -406,7 +446,7 @@ local function freeTip()
     end
     if plan.next then
         local name = itemData(plan.next.id)
-        lines[#lines + 1] = ('Next: %dx %s.'):format(plan.next.count, name or ('item:' .. plan.next.id))
+        lines[#lines + 1] = ('Next: %dx %s%s.'):format(plan.next.count, name or ('item:' .. plan.next.id), plan.rule and plan.rule.trash and ' (gray)' or '')
     end
     return 'Free slots', lines
 end
@@ -422,7 +462,7 @@ function UI.Build(page)
     page.logo:SetSize(40, 40); place(page.logo, 'TOPLEFT', 20, -10)
     try(page.logo, 'SetTexture', D.LOGO)
     local title = label(page, 'NGCDESTROYER', 70, -16, 400, 15); try(title, 'SetTextColor', g[1], g[2], g[3])
-    dim(label(page, 'Deletes only the items you list.', 70, -36, 500, 12))
+    dim(label(page, 'Deletes the items you list, and gray items when included.', 70, -36, 500, 12))
 
     -- settings row
     local y = -72
@@ -488,7 +528,15 @@ function UI.Build(page)
     page.addHint = dim(label(page.addBox, 'Item link or ID', 8, -5, 230, 12))
     page.addBox:SetScript('OnTextChanged', function(self) if self:GetText() == '' then page.addHint:Show() else page.addHint:Hide() end end)
     page.addButton = button(page, 'Add', 320, y, 64, function() if UI.Add(page.addBox:GetText()) then page.addBox:SetText('') end end)
-    page.addMsg = label(page, '', 396, y - 5, 380, 12)
+    hover(page.addButton, 'Add', {'Adds the item to the list (deleted, respecting Keep).'})
+    page.protectButton = button(page, 'Protect', 390, y, 80, function()
+        local kind, id = GetCursorInfo()
+        if kind == 'item' and id then ClearCursor(); UI.Protect(id); return end   -- an item held on the cursor
+        if UI.Protect(page.addBox:GetText()) then page.addBox:SetText('') end
+    end)
+    hover(page.protectButton, 'Protect', {'Never delete or offer this item ID, also when it is gray.',
+        'Protection wins over the list. Click with an item on the cursor, or use the box.'})
+    page.addMsg = label(page, '', 478, y - 5, 300, 12)
 
     -- column heads
     local hy = LIST_Y + 18
@@ -531,6 +579,30 @@ function UI.Build(page)
     page.stop = button(page, 'Stop', 642, by - 2, 102, function() D.Stop(); UI.Paint() end)
     hover(page.stop, 'Stop', {'Ends the clean up now.'})
     page.last = label(page, '', 22, by - 34, 600, 12)
+
+    -- trash offer (1.4.0): its own line under the run
+    local ty = by - 70
+    local tline = page:CreateTexture(nil, 'ARTWORK'); tline:SetSize(LIST_W, 1); place(tline, 'TOPLEFT', LIST_X, ty + 12)
+    try(tline, 'SetColorTexture', T.line[1], T.line[2], T.line[3], 1)
+    label(page, 'Offer to delete cheapest trash when bags are full', 22, ty - 4, 340, 13)
+    if kit().toggle then page.trash = kit().toggle(page, 366, ty - 2) else
+        page.trash = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.trash:SetPoint('TOPLEFT', 366, ty)
+    end
+    page.trash:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetTrashOffer(self:GetChecked()); UI.Paint() end)
+    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your ordinary bags are full, a window offers the stack with the',
+        'lowest vendor value (price x pieces): listed items, and gray items when included.', 'Deletes only when you click Delete. Cancel: no new offer until the bags fill up again.'})
+    page.trashNow = button(page, 'Offer now', 420, ty, 100, function()
+        local ok, why = D.OfferTrash()
+        if not ok and why then addMessage(why, false); D.Say(why) end
+    end)
+    hover(page.trashNow, 'Offer now', {'Opens the offer now (bags must be full).', 'Also lifts a Cancel. Chat: /ngcd trash'})
+    local gy = ty - 30
+    label(page, 'Include all gray items', 22, gy - 4, 340, 13)
+    if kit().toggle then page.gray = kit().toggle(page, 366, gy - 2) else
+        page.gray = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.gray:SetPoint('TOPLEFT', 366, gy)
+    end
+    page.gray:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetIncludeTrash(self:GetChecked()); UI.Paint() end)
+    hover(page.gray, 'Include all gray items', {'Besides the items on your list, also includes all gray items (trash), without adding them to the list manually.'})
 
     hookInsertLink()
     -- the Delete next prompt stands in for the page while a run waits and the page is closed
@@ -600,7 +672,7 @@ function UI.UpdatePrompt()
     if st then
         local _, _, icon = itemData(st.id)
         try(prompt.icon, 'SetTexture', icon or QUESTION)
-        prompt.title:SetText(('Delete next: %s \195\151%d'):format(D.ItemLink(st.id, st.link):gsub('[%[%]]', ''), st.count))
+        prompt.title:SetText(('Delete next: %s \195\151%d'):format((D.ItemLink(st.id, st.link):gsub('[%[%]]', '')), st.count))
     else
         try(prompt.icon, 'SetTexture', D.ICON)
         prompt.title:SetText('NgcDestroyer')
@@ -610,11 +682,81 @@ function UI.UpdatePrompt()
     prompt:Show()
 end
 
+---------------------------------------------------------------------------------------------
+-- Trash offer window: one frame, changed in place. Icon, name, pieces, total vendor value;
+-- Delete (the click is the hardware event DeleteCursorItem needs) and Cancel. Shift-drag moves.
+---------------------------------------------------------------------------------------------
+local offerFrame
+local function offerPos()
+    local m = D.ModuleDB()
+    if type(m.trashPos) ~= 'table' then m.trashPos = {} end
+    return m.trashPos
+end
+local function makeOffer()
+    local g, T = gold(), theme()
+    local f = CreateFrame('Frame', 'NgcDestroyerTrashOffer', UIParent, 'BackdropTemplate')
+    f:SetSize(330, 128)
+    f:SetFrameStrata('DIALOG')
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    try(f, 'EnableMouse', true)
+    local pos = offerPos()
+    f:SetPoint(pos.point or 'CENTER', UIParent, pos.point or 'CENTER', pos.x or 0, pos.y or 80)
+    skin(f, T.bg, {g[1], g[2], g[3], .9})
+    f.head = label(f, 'Bags full: delete this stack?', 12, -10, 306, 13); try(f.head, 'SetTextColor', g[1], g[2], g[3])
+    f.iconButton = CreateFrame('Button', nil, f); f.iconButton:SetSize(36, 36); place(f.iconButton, 'TOPLEFT', 12, -32)
+    f.icon = f.iconButton:CreateTexture(nil, 'ARTWORK'); try(f.icon, 'SetAllPoints'); try(f.icon, 'SetTexCoord', .07, .93, .07, .93)
+    f.iconButton:SetScript('OnEnter', function(self)
+        local o = D.trash.offer
+        if not (o and GameTooltip) then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        if GameTooltip.SetBagItem then GameTooltip:SetBagItem(o.bag, o.slot) else GameTooltip:SetHyperlink('item:' .. o.id) end
+        GameTooltip:Show()
+    end)
+    f.iconButton:SetScript('OnLeave', hideTip)
+    f.name = label(f, '', 56, -32, 262, 13); try(f.name, 'SetWordWrap', false)
+    f.value = label(f, '', 56, -52, 262, 12)
+    f.note = dim(label(f, '', 12, -74, 306, 11)); try(f.note, 'SetWordWrap', false)
+    f.delete = button(f, 'Delete', 12, -94, 150, function() return D.DeleteTrash() end)
+    f.cancel = button(f, 'Cancel', 168, -94, 150, function() return D.CancelTrash() end)
+    hover(f.delete, 'Delete', {'Deletes this whole stack (one free slot).', 'Checks the slot and your bags again first.'})
+    hover(f.cancel, 'Cancel', {'Nothing is deleted. No new offer until your bags fill up again', 'or you click Offer now (/ngcd trash).'})
+    f:RegisterForDrag('LeftButton')
+    f:SetScript('OnDragStart', function(self) if IsShiftKeyDown and IsShiftKeyDown() then self.moving = true; self:StartMoving() end end)
+    f:SetScript('OnDragStop', function(self)
+        if not self.moving then return end
+        self.moving = nil
+        self:StopMovingOrSizing()
+        local point, _, _, x, y = self:GetPoint(1)
+        local p = offerPos(); p.point, p.x, p.y = point, x, y
+    end)
+    f:Hide()
+    return f
+end
+function UI.UpdateTrash()
+    local t, o = D.trash, D.trash.offer
+    if not (o and D.TrashOn()) then
+        if offerFrame then offerFrame:Hide() end
+        return
+    end
+    offerFrame = offerFrame or makeOffer()
+    local _, _, icon = itemData(o.id)
+    try(offerFrame.icon, 'SetTexture', icon or QUESTION)
+    offerFrame.name:SetText(('%s \195\151%d'):format((D.ItemLink(o.id, o.link):gsub('[%[%]]', '')), o.count))
+    offerFrame.value:SetText(('Value: %s  |cff%s(%s each)|r'):format(money(o.total), DIM_HEX, money(o.unit)))
+    local deleting = D.pending ~= nil and D.pending.run == t.run
+    offerFrame.note:SetText(D.TRASH_NOTES[deleting and 'deleting' or t.note]
+        or (o.trash and 'Gray item with the lowest vendor value.' or 'Listed item with the lowest vendor value.'))
+    setEnabled(offerFrame.delete, not deleting)
+    offerFrame:Show()
+end
+
 D.OnChange(function(what)
     if what == 'items' or what == 'state' or what == 'plan' or what == 'rules' or what == 'settings' then
         UI.Paint()
         UI.UpdatePrompt()
     end
+    if what == 'trash' or what == 'items' or what == 'settings' then UI.UpdateTrash() end
 end)
 
 if API and API.RegisterModule then
@@ -631,7 +773,12 @@ end
 -- the protected SetRaidTarget then got blocked and blamed on this addon.
 SLASH_NGCDESTROYER1, SLASH_NGCDESTROYER2 = '/ngcd', '/ngcdestroyer'
 if SlashCmdList then
-    SlashCmdList.NGCDESTROYER = function()
+    SlashCmdList.NGCDESTROYER = function(msg)
+        if type(msg) == 'string' and msg:lower():match('^%s*trash%s*$') then      -- /ngcd trash: the trash offer now
+            local ok, why = D.OfferTrash()
+            if not ok and why then D.Say(why) end
+            return
+        end
         if API and API.Open then API.Open('destroyer') end
     end
 end

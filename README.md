@@ -1,7 +1,8 @@
 # NgcDestroyer
 
 An [NgcFarm](../NgcFarm) module (sidebar → **Modules → NgcDestroyer**) that deletes the items **you
-list** from your bags to keep a number of free bag slots. Nothing off the list is ever touched.
+list** from your bags to keep a number of free bag slots, and gray items when **Include all gray
+items** is on. Protected items and anything else are never touched.
 
 ## Use
 
@@ -29,7 +30,24 @@ list** from your bags to keep a number of free bag slots. Nothing off the list i
 - **Report deleted items** (on by default, account): one line in your own chat window for each
   deleted stack, only after the bags confirm it: `[NgcDestroyer] Deleted: [item link] ×20`. Turning it
   off only silences the lines.
-- `/ngcd` opens the page.
+- **Include all gray items** (on by default, account): besides the items on your list, all gray
+  (poor quality) items qualify too, without adding them to the list. Their quality is read while the
+  bags are scanned; an item whose data is not loaded yet is never taken as gray. A gray item that is
+  also listed counts once, as its rule (its Keep applies). Unlisted gray items go after the listed
+  ones in Manual order (cheapest vendor price first); AH / Vendor order sorts them with the list.
+  Off: only the list. It changes only *which* items may go; nothing is deleted without a click.
+- **Protect** (next to Add): an item ID that is never deleted or offered, listed or gray.
+  Protection wins: protecting a listed item removes its rule, a protected item cannot be added.
+  Protected items are shown under the list (*PROTECTED*); **x** removes the protection.
+- **Offer to delete cheapest trash when bags are full** (on by default, account): when no ordinary
+  bag slot is free, one window offers the qualifying stack (same rules as above: list, gray when
+  included, never protected, Keep, not locked, ordinary bags only) with the lowest vendor value
+  (price per piece × pieces): icon, name, pieces, value, **Delete** / **Cancel**. Items without a
+  loaded vendor price are skipped (never 0). Delete checks the slot, its count, full bags and the
+  choice again first; if anything changed the offer is refreshed and nothing else is deleted.
+  **Cancel**: no new offer until the bags are not full and fill up again, or **Offer now** /
+  `/ngcd trash`. Turning the option off closes the window. Shift-drag moves it.
+- `/ngcd` opens the page, `/ngcd trash` opens the offer now.
 
 ## How deleting works
 
@@ -66,12 +84,13 @@ engine's own plan (Keep, order, ordinary bags). Without Baganator nothing change
 ## Saved data
 
 `NgcFarmDB.modules.destroyer` (account): `rules = {{id, keep}}` in manual order, `order`,
-`freeSlots`, `report`, `prompt` (prompt position); `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
+`freeSlots`, `report`, `prompt` (prompt position), `trashOffer`, `includeTrash` (both `true` only
+when nothing is saved; a saved `false` stays), `protected = {itemID...}`, `trashPos` (offer
+position); `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
 
 ## Development
 
-- `python3 -m unittest tools/test_destroyer.py` — engine and page with a mocked WoW API (Lua 5.1).
-  Not updated for 1.3.0 (input hooks removed, `D.OnHardwareInput` is now `D.DeleteNext`).
+- `python3 -m unittest tools/test_destroyer.py` — engine, offer and page with a mocked WoW API (Lua 5.1).
 - `python3 -m unittest tools/test_with_ngcfarm.py` — the page inside NgcFarm's own window test harness
   (needs an NgcFarm checkout next to this one, or `$NGCFARM`).
 - `python3 tools/make_icon.py <NgcFarm>/curseforge/logo.png` — Media textures.
