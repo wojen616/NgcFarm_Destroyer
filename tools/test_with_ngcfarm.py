@@ -35,7 +35,7 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     Auctionator = {API = {v1 = {GetAuctionPriceByItemID = function(_, id) return ({[2589] = 900, [4306] = 300})[id] end}}}
     local dns = {}
     local root = NGCD_ROOT
-    for _, name in ipairs({'Core.lua', 'UI.lua', 'Baganator.lua'}) do
+    for _, name in ipairs({'Core.lua', 'Sell.lua', 'UI.lua', 'Baganator.lua'}) do
         local f = assert(io.open(root .. '/' .. name, 'rb')); local text = f:read('*a'); f:close()
         assert(loadchunk(text, '@' .. name))('NgcDestroyer', dns)
     end
@@ -50,6 +50,9 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     local page = panel.modulePages.destroyer
     assert(panel.tab == 'module:destroyer' and panel.header:GetText() == 'NgcDestroyer' and page and not page.error, page and page.error and page.error:GetText())
     assert(page.logo and page.clean and page.list, 'page built')
+    -- 1.5.0 tabs and settings with the real NgcFarm widgets
+    for _, key in ipairs({'candidates', 'protected', 'history', 'rules'}) do page.tabs[key].scripts.OnClick(page.tabs[key]) end
+    assert(page.list:IsShown() and page.trash and page.gray and page.limit and page.sell and page.promptSlots and page.maxValue, 'settings')
     D.AddRule(2589); D.AddRule(4306)
     D.SetOrder('ah')
     local o = D.OrderedRules()

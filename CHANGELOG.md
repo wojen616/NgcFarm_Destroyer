@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.5.0 (2026-12-07)
+Stage 1 (protection, Next, preview):
+- **Never destroy** list (item IDs): wins over your list and over gray items for deleting, the
+  offer and Auto-sell. Protect next to Add, in the offer window and on the Candidates tab; the
+  **Never destroy** tab lists them, **x** removes one.
+- Offer window: **Next** skips the offered stack for this clean-up only (nothing saved, no loop:
+  after the last one the window closes); a new clean-up (a new drop to the threshold or Offer now)
+  forgets the skips. **Protect** refreshes the offer. The window shows why a stack qualifies.
+- **Candidates** tab: icon, name, pieces, stack value, reason (*Trash*, *Your list* or both, an item
+  that is both listed once), Protect; cheapest stack first, unpriced last; refreshed on bag
+  changes. Selecting a row deletes nothing.
+Stage 2 (value limit, threshold):
+- **Maximum stack value** (switch off by default + a money box): stacks worth more (vendor price ×
+  pieces) are never offered or deleted (Clean up, Auto, Clean bags now, offer); a stack without a
+  known price is not deleted while the limit is on. Selling ignores it.
+- **Prompt when free bag slots are at or below** (default 0 = full bags): ordinary bags only.
+  Cancel waits until the free slots rose above it and dropped again; Offer now works at any time.
+Stage 3 (Keep, selling, history):
+- Keep: only whole stacks that leave Keep pieces are deleted (unchanged), also for a gray item on
+  the list; selling sells only the surplus and splits a stack into a free ordinary slot when it
+  must (no free slot: skipped, with the reason in chat).
+- **Auto-sell eligible items at vendors** (off by default): on MERCHANT_SHOW sells listed and
+  (when included) gray items, never Never destroy items, Keep surplus only; one sale at a time,
+  counted when the bags confirm it; never while a delete waits or the cursor holds something;
+  nothing is deleted meanwhile; failed sales stay in your bags (no retry loop); the vendor closing
+  stops it. One chat summary: stacks, pieces, money received.
+- **History** tab: the last 100 confirmed deletes and, apart, the last 100 sales (date, name, ID,
+  pieces, value when known); Clear history. A record only: it cannot restore items.
+- Tabs on the page: Your list, Candidates, Never destroy, History.
+
 ## 1.4.0 (2026-12-06)
 - **Include all gray items** (setting, on by default; a saved off stays off): besides the items on
   your list, gray (poor quality) items qualify for Clean up, Clean bags now, Auto and the offer,

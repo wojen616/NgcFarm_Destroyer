@@ -47,6 +47,27 @@ items** is on. Protected items and anything else are never touched.
   choice again first; if anything changed the offer is refreshed and nothing else is deleted.
   **Cancel**: no new offer until the bags are not full and fill up again, or **Offer now** /
   `/ngcd trash`. Turning the option off closes the window. Shift-drag moves it.
+- **Never destroy** (1.5.0): item IDs never deleted, offered or sold, whatever the list or the gray
+  setting says. Add with Protect (next to Add, in the offer window, on the Candidates tab); see and
+  remove them on the **Never destroy** tab.
+- **Offer window** (1.5.0): Delete, **Next** (skip this stack for the current clean-up only, nothing
+  saved; after the last stack the window closes, no loop), Protect, Cancel. A new clean-up forgets
+  the skips.
+- **Prompt when free bag slots are at or below** (default 0 = full bags): the offer opens when the
+  free slots of the ordinary bags reach it. Cancel: no automatic prompt until they rose above it
+  and dropped again. Offer now / `/ngcd trash` works at any number of free slots.
+- **Maximum stack value** (off by default): stacks worth more (vendor price × pieces) are never
+  offered or deleted; with the limit on, a stack without a known price is not deleted. Selling
+  ignores it.
+- **Candidates** tab: what may be deleted now, cheapest stack first (unpriced last): icon, name,
+  pieces, value, reason (*Trash*, *Your list* or both), Protect. Selecting a row deletes nothing.
+- **Auto-sell eligible items at vendors** (off by default): when a vendor opens, sells the listed
+  and (when included) gray items, never Never destroy items, only the pieces above Keep (a stack is
+  split into a free ordinary slot when needed; no free slot = skipped, reason in chat). One sale
+  at a time, counted when the bags confirm it; failed ones stay in your bags; closing the vendor
+  stops it. Chat summary: stacks, pieces, money received. Deleting waits while it sells.
+- **History** tab: the last 100 confirmed deletes and, apart, the last 100 sales; Clear history.
+  It is only a record: it cannot restore items.
 - `/ngcd` opens the page, `/ngcd trash` opens the offer now.
 
 ## How deleting works
@@ -85,8 +106,8 @@ engine's own plan (Keep, order, ordinary bags). Without Baganator nothing change
 
 `NgcFarmDB.modules.destroyer` (account): `rules = {{id, keep}}` in manual order, `order`,
 `freeSlots`, `report`, `prompt` (prompt position), `trashOffer`, `includeTrash` (both `true` only
-when nothing is saved; a saved `false` stays), `protected = {itemID...}`, `trashPos` (offer
-position); `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
+when nothing is saved; a saved `false` stays), `protected = {itemID...}` (Never destroy), `trashPos` (offer position), `maxValueOn`, `maxValue`
+(copper), `promptSlots`, `autoSell`, `history = {destroyed = {...}, sold = {...}}` (100 each); `chars["Name-Realm"].auto` per character. Runs, queues and slot numbers are never saved.
 
 ## Development
 

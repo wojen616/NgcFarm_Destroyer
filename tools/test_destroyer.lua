@@ -107,11 +107,62 @@ C_Container = {
     end,
     PickupContainerItem = function(bag, slot)
         local it = bags[bag].items[slot]
+        if cursor and cursor.split and not it then             -- place a split-off stack in an empty slot
+            local src = bags[cursor.bag].items[cursor.slot]
+            src.n, src.locked = src.n - cursor.split, false
+            bags[bag].items[slot] = {id = cursor.id, n = cursor.split}
+            cursor = nil
+            return
+        end
         if cursor or not it or it.locked then return end
         it.locked = true
         cursor = {bag = bag, slot = slot, id = it.id}
     end,
+    -- 1.5.0 selling: at an open vendor the stack is sold once the server answers (confirmSales);
+    -- anywhere else the item would be USED (recorded in used: must never happen)
+    UseContainerItem = function(bag, slot)
+        local it = bags[bag].items[slot]
+        if not it or it.locked then return end
+        if not vendorOpen then used[#used + 1] = it.id; return end
+        it.locked = true
+        sales[#sales + 1] = {bag = bag, slot = slot}
+    end,
+    SplitContainerItem = function(bag, slot, n)
+        local it = bags[bag].items[slot]
+        if cursor or not it or it.locked or n >= it.n then return end
+        it.locked = true
+        cursor = {bag = bag, slot = slot, id = it.id, split = n}
+    end,
 }
+vendorOpen, used, sales, refuse, coins = false, {}, {}, {}, 0
+function GetMoney() return coins end
+MerchantFrame = CreateFrame('Frame', 'MerchantFrame')
+MerchantFrame.shown = false
+-- fake timers for the selling tests only (other tests run without C_Timer: everything at once)
+local timers = {}
+local fakeTimer = {After = function(d, fn) timers[#timers + 1] = {at = clock + d, fn = fn} end}
+local function runTimers(seconds)
+    local stop = clock + (seconds or 0)
+    while true do
+        table.sort(timers, function(a, b) return a.at < b.at end)
+        local t = timers[1]
+        if not t or t.at > stop then break end
+        table.remove(timers, 1)
+        if t.at > clock then clock = t.at end
+        t.fn()
+    end
+    if stop > clock then clock = stop end
+end
+local function confirmSales()
+    for _, c in ipairs(sales) do
+        local it = bags[c.bag].items[c.slot]
+        if refuse[it.id] then it.locked = false else
+            coins = coins + (vendor[it.id] or 0) * it.n
+            bags[c.bag].items[c.slot] = nil
+        end
+    end
+    sales = {}
+end
 function GetCursorInfo() if cursor then return 'item', cursor.id end if others then return others end end
 function ClearCursor()
     if cursor then local it = bags[cursor.bag].items[cursor.slot]; if it then it.locked = false end end
@@ -153,10 +204,14 @@ local function load(file)
     local chunk = assert(loadfile(file))
     chunk('NgcDestroyer', ns)
 end
-load('Core.lua'); load('UI.lua'); load('Baganator.lua')
+load('Core.lua'); load('Sell.lua'); load('UI.lua'); load('Baganator.lua')
 local D = ns.D
 local eventFrame = D._events
-function fire(e, ...) eventFrame.scripts.OnEvent(eventFrame, e, ...) end
+function fire(e, ...)
+    eventFrame.scripts.OnEvent(eventFrame, e, ...)
+    local sf = D._sellEvents                         -- 1.5.0: Sell.lua's vendor events
+    if sf and sf.events[e] then sf.scripts.OnEvent(sf, e, ...) end
+end
 -- 1.3.0: no key/world hooks any more; a click on Delete next (D.DeleteNext) is the input
 local function key() D.DeleteNext() end
 local function click() D.DeleteNext() end
@@ -167,7 +222,11 @@ local function reset(bagSetup)
     D.run, D.pending, D.last, D.plan, D.selected, D.warned, D.resultFree = nil, nil, nil, nil, nil, nil, nil
     D.status = 'ready'
     cursor, others, deleted, server, deleteBlocked, deleteHook = nil, nil, {}, {}, false, nil
-    D.trash.full, D.trash.suppressed, D.trash.offer, D.trash.note, D.trash.plan = false, false, nil, nil, nil
+    D.trash.low, D.trash.suppressed, D.trash.offer, D.trash.note, D.trash.plan, D.trash.session = false, false, nil, nil, nil, nil
+    D.trash.skipped = {}
+    D.sell, D.lastSale, D.sellWaiting, D.merchantOpen = nil, nil, nil, false
+    vendorOpen, used, sales, refuse, coins, timers, C_Timer = false, {}, {}, {}, 0, {}, nil
+    MerchantFrame.shown = false
     unloaded = {}
     player = 'Farmer'
     advance(10)
@@ -548,7 +607,7 @@ test('saved data: rules, order, target and Auto only; no run state', function()
     local keys = {}
     for k in pairs(db) do keys[#keys + 1] = k end
     table.sort(keys)
-    eq(table.concat(keys, ','), 'chars,freeSlots,includeTrash,order,protected,report,rules,trashOffer')
+    eq(table.concat(keys, ','), 'autoSell,chars,freeSlots,history,includeTrash,maxValue,maxValueOn,order,promptSlots,protected,report,rules,trashOffer')
     eq(db.chars['Farmer-Forever'].auto, true)
     for _, r in ipairs(db.rules) do
         local rk = {}
@@ -849,7 +908,7 @@ end)
 test('trash: free slots of a special bag do not hide full ordinary bags; its stacks are not offered', function()
     reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
         [1] = {slots = 4, family = 0x20, items = {{id = 9003, n = 1}}}})
-    eq(D.trash.plan.full, true, 'ordinary bags full')
+    eq(D.trash.plan.low, true, 'ordinary bags full')
     eq(offerAt(), '0:1=9001x3', 'the gray stack in the herb bag (2c) frees no ordinary slot')
 end)
 
@@ -972,10 +1031,11 @@ test('trash: page toggle and Offer now; /ngcd trash', function()
     ok(offerShown()); D.CancelTrash()
     page.trashNow.scripts.OnClick(); ok(offerShown(), 'Offer now'); D.CancelTrash()
     SlashCmdList.NGCDESTROYER('trash'); ok(offerShown(), '/ngcd trash')
+    D.CancelTrash()
     bags[0].items[2] = nil; fire('BAG_UPDATE_DELAYED')
-    local before = #chat
+    ok(not offerShown(), 'above the threshold: no automatic offer')
     SlashCmdList.NGCDESTROYER(' TRASH ')
-    ok(chat[#chat]:find('Bags are not full %(1 free slots%)'), chat[#chat]); eq(#chat, before + 1)
+    ok(offerShown(), '1.5.0: a manual clean-up works at any number of free slots')
 end)
 
 test('trash and a Clean up run share the delete guard', function()
@@ -1093,11 +1153,12 @@ test('protected: page Protect button, protected row, X removes the protection', 
     eq(page.gray.checked, true)
     page.addBox:SetText('9001'); page.protectButton.scripts.OnClick()
     eq(D.IsProtected(9001), true); ok(page.addMsg.text:find('protected'), page.addMsg.text)
-    D.UI.Paint()
-    local row = page.list.rows[2]
-    eq(row.protect, 9001); eq(row.protLabel.shown, true); eq(row.keep.shown, false)
-    row.remove.scripts.OnClick()
+    page.tabs.protected.scripts.OnClick()
+    local row = page.view.rows[1]
+    eq(row.data.id, 9001); eq(page.list.shown, false); eq(page.view.shown, true)
+    row.action.scripts.OnClick()
     eq(D.IsProtected(9001), false)
+    page.tabs.rules.scripts.OnClick()
     -- cursor: protect the held item
     cursor = {bag = 0, slot = 2, id = 2589}
     page.protectButton.scripts.OnClick()
@@ -1105,6 +1166,290 @@ test('protected: page Protect button, protected row, X removes the protection', 
     page.gray:SetChecked(false); page.gray.scripts.OnClick(page.gray)
     eq(D.TrashIncluded(), false)
     page.gray:SetChecked(true); page.gray.scripts.OnClick(page.gray)
+end)
+
+---------------------------------------------------------------------------------------------
+-- 1.5.0: Never destroy, Next, Candidates, Maximum stack value, threshold, Keep, selling, history
+---------------------------------------------------------------------------------------------
+local function chatHas(pat) for i = #chat, math.max(1, #chat - 5), -1 do if chat[i]:find(pat) then return true end end return false end
+local function candidates()
+    local t = {}
+    for _, e in ipairs(D.trash.plan.list) do t[#t + 1] = e.id .. 'x' .. e.count .. '=' .. (e.total or 'nil') .. ':' .. D.UI.Reason(e) end
+    return table.concat(t, ',')
+end
+local function openVendor() vendorOpen = true; MerchantFrame.shown = true; fire('MERCHANT_SHOW') end
+local function closeVendor() vendorOpen = false; MerchantFrame.shown = false; fire('MERCHANT_CLOSED') end
+local function sellRound() runTimers(.3); confirmSales(); fire('BAG_UPDATE_DELAYED'); runTimers(.3) end
+
+test('1.5 settings: defaults off/0, saved values kept, money input', function()
+    reset()
+    local m = saved.destroyer
+    eq(m.maxValueOn, false); eq(m.maxValue, 10000); eq(m.promptSlots, 0); eq(m.autoSell, false)
+    eq(#m.history.destroyed, 0); eq(#m.history.sold, 0)
+    saved.destroyer = {maxValueOn = true, maxValue = 0, promptSlots = 3, autoSell = true, trashOffer = false, includeTrash = false}
+    local n = D.ModuleDB()
+    eq(n.maxValueOn, true); eq(n.maxValue, 0, '0 is a real limit'); eq(n.promptSlots, 3); eq(n.autoSell, true)
+    eq(n.trashOffer, false); eq(n.includeTrash, false)
+    eq(D.ParseMoney('1g 50s'), 15000); eq(D.ParseMoney('75s'), 7500); eq(D.ParseMoney('1.5'), 15000); eq(D.ParseMoney('20c'), 20)
+    eq(D.ParseMoney('1g20s5c'), 12005); eq(D.ParseMoney('abc'), nil); eq(D.UI.MoneyInput(15020), '1g 50s 20c'); eq(D.UI.MoneyInput(0), '0c')
+end)
+
+test('Never destroy wins over the list and gray everywhere: plan, offer, candidates', function()
+    reset(full({{id = 9001, n = 3}, {id = 2589, n = 2}, {id = 9003, n = 1}}))
+    rule(2589)
+    D.Protect(9003)
+    eq(D.FindRule(9003), nil)
+    ok(not candidates():find('9003'), candidates())
+    D.Protect(2589)
+    eq(D.FindRule(2589), nil, 'protecting a listed item removes its rule')
+    eq(candidates(), '9001x3=15:Trash')
+    eq(planNext(), '9001x3')
+    D.Protect(9001)
+    eq(candidates(), ''); eq(planNext(), 'none'); eq(offerAt(), 'none')
+end)
+
+test('Candidates: cheapest whole stack first, reasons, an item that is both counted once, refresh', function()
+    reset(full({{id = 9001, n = 10}, {id = 9002, n = 1}, {id = 2589, n = 1}, {id = 4306, n = 1}}))
+    rule(9002); rule(2589)
+    -- Linen 13c (list), Fang 30c (list+gray), Torn Pelt 50c (gray); Silk unlisted white: no
+    eq(candidates(), '2589x1=13:Your list,9002x1=30:Your list, Trash,9001x10=50:Trash')
+    local page = CreateFrame('Frame'); registered.Build(page, NgcFarmAPI)
+    page.tabs.candidates.scripts.OnClick()
+    eq(page.view.rows[1].data.id, 2589); eq(page.view.rows[2].cols[4].text, 'Your list, Trash')
+    eq(page.view.rows[3].cols[3].text, '50|cffeda55fc|r')
+    page.view.rows[1].scripts.OnClick()                 -- selecting deletes nothing
+    eq(page.view.rows[1].sel.shown, true); eq(#server, 0); eq(cursor, nil)
+    bags[0].items[1] = {id = 9001, n = 2}; fire('BAG_UPDATE_DELAYED')
+    eq(page.view.rows[1].data.id, 9001, 'refreshed after the bags changed (10c now cheapest)')
+    page.view.rows[1].action.scripts.OnClick()          -- Protect from the preview
+    eq(D.IsProtected(9001), true); ok(not candidates():find('9001'))
+    page.tabs.rules.scripts.OnClick()
+end)
+
+test('offer: Protect refreshes the offer; Next skips for this clean-up only, no loop', function()
+    reset(full({{id = 9001, n = 10}, {id = 9002, n = 1}, {id = 9003, n = 4}, {id = 2589, n = 1}}))
+    -- Broken Tooth 8c, Linen? (unlisted white: no), Fang 30c, Torn Pelt 50c
+    eq(offerAt(), '0:3=9003x4')
+    offerFrame().protect.scripts.OnClick()
+    eq(D.IsProtected(9003), true); eq(offerAt(), '0:2=9002x1'); eq(offerFrame().note.text, 'Protected: offer updated.')
+    offerFrame().next.scripts.OnClick()
+    eq(offerAt(), '0:1=9001x10', 'Next: the following stack')
+    eq(D.IsProtected(9002), false, 'Next saves nothing')
+    local before = #chat
+    offerFrame().next.scripts.OnClick()
+    eq(offerAt(), 'none', 'all skipped: closed'); ok(not offerShown())
+    ok(chatHas('no more stacks to offer'), chat[#chat]); eq(#chat, before + 1)
+    fire('BAG_UPDATE_DELAYED'); fire('BAG_UPDATE_DELAYED')
+    eq(offerAt(), 'none', 'no loop on events'); eq(#chat, before + 1)
+    eq(#server, 0)
+    eq(D.OfferTrash(), true, 'a manual clean-up forgets the skips'); eq(offerAt(), '0:2=9002x1')
+end)
+
+test('Maximum stack value: destroying only, 0 is a limit, an unknown price is not 0', function()
+    reset(full({{id = 9001, n = 10}, {id = 9003, n = 4}, {id = 2589, n = 1}, {id = 6948, n = 1}}))
+    rule(2589); rule(6948)                           -- Hearthstone: vendor price 0
+    D.SetLimitOn(true); D.SetMaxValue(10)
+    eq(candidates(), '6948x1=0:Your list,9003x4=8:Trash', 'Torn Pelt 50c and Linen 13c above 10c')
+    eq(offerAt(), '0:4=6948x1')
+    D.SetMaxValue(0)
+    eq(candidates(), '6948x1=0:Your list', 'limit 0: only stacks worth nothing')
+    -- unknown price: never taken as 0 while the limit is on
+    D.SetMaxValue(10000); unloaded[2589] = true; D.Evaluate('bags')
+    ok(not candidates():find('2589'), candidates())
+    D.SetOrder('manual')
+    eq(D.plan.next and D.plan.next.id ~= 2589, true, 'Clean up skips it too')
+    unloaded[2589] = nil
+    D.SetLimitOn(false); D.Evaluate('bags')
+    ok(candidates():find('9001x10=50'), 'off: no limit')
+end)
+
+test('Maximum stack value: Clean up and the delete re-check respect it', function()
+    reset(full({{id = 2589, n = 20}, {id = 2589, n = 1}, {id = 4306, n = 1}}))
+    rule(2589)
+    D.SetLimitOn(true); D.SetMaxValue(50)            -- 20 x 13c = 260c above, 1 x 13c below
+    eq(planNext(), '2589x1')
+    D.CleanUp(); confirm()
+    eq(deletedIDs(), '2589x1')
+    reset(full({{id = 2589, n = 20}, {id = 4306, n = 1}}))
+    rule(2589); D.SetLimitOn(true); D.SetMaxValue(50)
+    eq(planNext(), 'none'); eq(D.plan.reason, 'limit')
+    eq(D.CleanUp(), false); eq(#server, 0)
+end)
+
+test('threshold: prompt at or below N free ordinary slots; Cancel waits for a rise above it', function()
+    reset({[0] = {slots = 4, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
+        [1] = {slots = 6, family = 0x20, items = {}}})
+    eq(offerAt(), 'none', 'default 0: 2 free slots, no prompt')
+    D.SetPromptSlots(2)
+    eq(offerAt(), '0:1=9001x3', '2 free <= 2 (the herb bag free slots do not count)')
+    offerFrame().cancel.scripts.OnClick()
+    bags[0].items[3] = {id = 2589, n = 1}; fire('BAG_UPDATE_DELAYED')       -- 1 free
+    ok(not offerShown(), 'no prompt again after Cancel while still low')
+    bags[0].items[3] = nil; bags[0].items[4] = nil; fire('BAG_UPDATE_DELAYED') -- wait: 2 free, still low
+    ok(not offerShown())
+    bags[0].items[2] = nil; fire('BAG_UPDATE_DELAYED')                          -- 3 free: above
+    ok(not offerShown())
+    bags[0].items[2] = {id = 2589, n = 1}; fire('BAG_UPDATE_DELAYED')           -- 2 free: down again
+    ok(offerShown(), 'prompt again after rising above and dropping to it')
+    -- the threshold is checked again on Delete
+    bags[0].items[2] = nil
+    eq(deleteClick(), 'changed'); eq(#server, 0)
+    ok(not offerShown())
+    eq(select(2, D.OfferTrash()), nil); ok(offerShown(), 'Offer now still works above the threshold')
+    eq(deleteClick(), 'deleted'); confirm(); eq(deletedIDs(), '9001x3')
+end)
+
+test('Keep: only whole stacks that leave the minimum; also for a gray item on the list', function()
+    reset(full({{id = 9002, n = 10}, {id = 9002, n = 5}, {id = 2589, n = 1}}))
+    rule(9002, 8)                                    -- 15 in bags, keep 8: the 5-stack may go, the 10-stack not
+    eq(candidates(), '9002x5=150:Your list, Trash')
+    eq(planNext(), '9002x5')
+    D.SetKeep(9002, 11)
+    eq(candidates(), ''); eq(planNext(), 'none'); eq(D.plan.reason, 'keep')
+end)
+
+test('history: confirmed deletes only, once, value when known, 100 max, Clear', function()
+    reset(full({{id = 9001, n = 3}, {id = 2589, n = 2}}))
+    eq(deleteClick(), 'deleted')
+    eq(#D.History('destroyed'), 0, 'not before the bags confirm')
+    confirm(); fire('BAG_UPDATE_DELAYED'); fire('BAG_UPDATE_DELAYED')
+    local h = D.History('destroyed')
+    eq(#h, 1); eq(h[1].id, 9001); eq(h[1].count, 3); eq(h[1].value, 15); eq(h[1].name, 'Torn Pelt')
+    -- a refused delete is not written
+    reset(full({{id = 9001, n = 3}, {id = 2589, n = 2}}))
+    eq(deleteClick(), 'deleted'); confirm(true); advance(4); D.Evaluate('x')
+    eq(#D.History('destroyed'), 0)
+    -- unknown value
+    reset(full({{id = 9001, n = 3}, {id = 2589, n = 2}}))
+    D.AddHistory('destroyed', 2589, 2)
+    unloaded[2589] = true; D.AddHistory('destroyed', 2589, 1); unloaded[2589] = nil
+    eq(D.History('destroyed')[1].value, nil); eq(D.History('destroyed')[2].value, 26)
+    for i = 1, 120 do D.AddHistory('destroyed', 9001, i) end
+    eq(#D.History('destroyed'), 100); eq(D.History('destroyed')[1].count, 120)
+    local page = CreateFrame('Frame'); registered.Build(page, NgcFarmAPI)
+    page.tabs.history.scripts.OnClick()
+    ok(page.view.rows[1].cols[1].text:find('Torn Pelt %(9001%)'), page.view.rows[1].cols[1].text)
+    eq(page.histNote.shown, true)
+    page.histClear.scripts.OnClick()
+    eq(#D.History('destroyed'), 0)
+    page.tabs.rules.scripts.OnClick()
+end)
+
+test('auto-sell: off by default; never without a vendor window', function()
+    reset(full({{id = 9001, n = 3}, {id = 2589, n = 2}}))
+    C_Timer = fakeTimer
+    openVendor(); sellRound()
+    eq(#sales, 0); eq(D.sell, nil, 'off: nothing sold')
+    closeVendor()
+    D.SetAutoSell(true)
+    eq(#used, 0)
+    D.merchantOpen = true                            -- an event without the window: no UseContainerItem
+    D.StartSelling(); runTimers(1)
+    eq(#used, 0); eq(#sales, 0)
+end)
+
+test('auto-sell: list + gray, Never destroy and Keep (split), no value limit, summary, history', function()
+    reset({[0] = {slots = 6, items = {{id = 9001, n = 3}, {id = 2589, n = 10}, {id = 9003, n = 1}, {id = 4306, n = 2}}}})
+    rule(2589, 4)                                    -- 10 Linen, keep 4: sell 6 (split)
+    D.Protect(9003)
+    D.SetLimitOn(true); D.SetMaxValue(1)             -- the value limit does not apply to selling
+    D.SetAutoSell(true)
+    C_Timer = fakeTimer
+    openVendor()
+    for _ = 1, 8 do sellRound() end
+    eq(D.Selling(), false)
+    eq(bags[0].items[3] and bags[0].items[3].id, 9003, 'Never destroy item kept')
+    eq(bags[0].items[4] and bags[0].items[4].id, 4306, 'unlisted white kept')
+    local linen = 0
+    for _, it in pairs(bags[0].items) do if it.id == 2589 then linen = linen + it.n end end
+    eq(linen, 4, 'Keep 4 Linen')
+    eq(bags[0].items[1], nil, 'gray sold')
+    eq(coins, 3 * 5 + 6 * 13)
+    ok(chatHas('sold 2 stacks %(9 items%) for 93c'), chat[#chat])
+    local hs = D.History('sold')
+    eq(#hs, 2); eq(#D.History('destroyed'), 0, 'sales apart from deletes')
+    eq(#server, 0, 'nothing destroyed'); eq(#used, 0)
+end)
+
+test('auto-sell: refused items stay, no loop; vendor closed; cursor; no slot for a split', function()
+    reset({[0] = {slots = 3, items = {{id = 9001, n = 3}, {id = 9002, n = 1}, {id = 2589, n = 1}}}})
+    refuse[9001] = true
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    openVendor()
+    for _ = 1, 10 do sellRound(); runTimers(2.5) end
+    eq(D.Selling(), false)
+    eq(bags[0].items[1].id, 9001, 'refused: stays in the bags, not destroyed'); eq(#server, 0)
+    eq(bags[0].items[2], nil, 'the Fang sold')
+    ok(chatHas('Not sold: 1 the vendor did not take it'), chat[#chat])
+    -- vendor closed while selling
+    reset({[0] = {slots = 3, items = {{id = 9001, n = 3}, {id = 9002, n = 1}, {id = 2589, n = 1}}}})
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    openVendor(); runTimers(.3)
+    closeVendor(); confirmSales(); fire('BAG_UPDATE_DELAYED'); runTimers(3)
+    eq(D.Selling(), false); ok(chatHas('The vendor closed'), chat[#chat])
+    eq(#sales, 0); eq(#used, 0)
+    -- cursor busy: nothing touched
+    reset({[0] = {slots = 3, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}}})
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    others = 'money'
+    openVendor(); runTimers(1)
+    eq(#sales, 0); ok(chatHas('cursor'), chat[#chat]); others = nil
+    closeVendor()
+    -- Keep needs a split, bags full: skipped with a reason
+    reset(full({{id = 2589, n = 10}, {id = 4306, n = 1}}))
+    rule(2589, 4)
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    openVendor(); sellRound(); sellRound()
+    eq(bags[0].items[1].n, 10); ok(chatHas('Keep needs a split'), chat[#chat])
+end)
+
+test('selling and destroying never run together', function()
+    reset(full({{id = 9001, n = 3}, {id = 9002, n = 1}, {id = 2589, n = 1}}))
+    eq(offerAt(), '0:1=9001x3')
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    openVendor(); runTimers(.3)
+    eq(D.Selling(), true)
+    eq(deleteClick(), 'busy'); eq(#server, 0); eq(offerFrame().note.text, 'Selling at the vendor: wait until it is done.')
+    rule(2589); D.CleanUp(); eq(#server, 0, 'Clean up waits too')
+    D.Stop()
+    -- a delete waiting for the bags holds selling back
+    closeVendor(); for _ = 1, 3 do confirmSales(); fire('BAG_UPDATE_DELAYED') end
+    reset(full({{id = 9001, n = 3}, {id = 9002, n = 1}, {id = 2589, n = 1}}))
+    D.SetAutoSell(true)
+    eq(deleteClick(), 'deleted')
+    C_Timer = fakeTimer
+    openVendor(); runTimers(.5)
+    eq(D.Selling(), false); eq(#sales, 0, 'waits for the pending delete')
+    confirm(); runTimers(.5)
+    eq(D.Selling(), true, 'starts once the bags confirmed the delete')
+end)
+
+test('re-check before a sale: a changed slot never sells another item', function()
+    reset({[0] = {slots = 4, items = {{id = 9001, n = 3}, {id = 2589, n = 1}, {id = 4306, n = 1}}}})
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    vendorOpen = true; MerchantFrame.shown = true
+    D.merchantOpen = true
+    D.sell = nil
+    -- the plan picks 9001 at 0:1; swap Silk into that slot right before the step runs
+    local plan = D.SellPlan(D.Scan())
+    eq(plan.list[1].id, 9001)
+    D.StartSelling()
+    bags[0].items[1] = {id = 4306, n = 1}; bags[0].items[3] = {id = 9001, n = 3}
+    runTimers(.1)
+    eq(#sales, 1); eq(sales[1].slot, 3, 'sold the Torn Pelt where it is now, never the Silk')
+end)
+
+test('auto-sell: no item data = not gray, no price = not sold', function()
+    reset({[0] = {slots = 4, items = {{id = 9001, n = 3}, {id = 9002, n = 1}, {id = 2589, n = 1}}}})
+    rule(2589)
+    unloaded[9001] = true; unloaded[2589] = true
+    D.SetAutoSell(true); C_Timer = fakeTimer
+    openVendor()
+    for _ = 1, 4 do sellRound() end
+    eq(bags[0].items[1].id, 9001, 'unknown quality: never sold as trash')
+    eq(bags[0].items[3].id, 2589, 'listed but no price: not sold')
+    eq(bags[0].items[2], nil, 'the loaded gray Fang sold')
+    ok(chatHas('price not loaded yet'), chat[#chat])
 end)
 
 local passed, failed = 0, {}

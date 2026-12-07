@@ -1,8 +1,9 @@
 local _, ns = ...
 -- The NgcDestroyer page in the NgcFarm window (sidebar -> Modules -> NgcDestroyer), NgcFarm look
--- (NgcFarmAPI.UI). Top: Auto, Free slots, order. Middle: add / protect an item, the rules, then
--- the protected items. Bottom: free slots / target, status, Clean up / Stop, the last run, the
--- offer when bags are full and Include all gray items. Details live in short tooltips.
+-- (NgcFarmAPI.UI). Top: Auto, Free slots, order, add / protect an item. Middle, in tabs: Your
+-- list (the rules), Candidates (what may be deleted now, cheapest first), Never destroy, History.
+-- Bottom: free slots / target, status, Clean up / Stop, the last run, then the clean-up offer,
+-- Include all gray items, Maximum stack value and Auto-sell. Details live in short tooltips.
 -- Deleting happens only in the OnClick handlers of the buttons here and of the Delete next prompt
 -- (one stack per click: DeleteCursorItem needs that click); the page has no input hooks.
 local D = ns.D
@@ -14,8 +15,9 @@ local MEDIA = 'Interface\\AddOns\\NgcDestroyer\\Media\\'
 D.ICON, D.LOGO = MEDIA .. 'destroyer', MEDIA .. 'destroyer_logo'
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
 local QUESTION = 'Interface\\Icons\\INV_Misc_QuestionMark'
-local ROW, ROWS = 26, 13
-local LIST_X, LIST_Y, LIST_W = 16, -150, 744
+local ROW, ROWS = 26, 11
+local VIEW_COLS, makeView                  -- (the tab lists, below)
+local LIST_X, LIST_Y, LIST_W = 16, -186, 744
 -- column x inside a row
 local COL = {name = 34, bags = 374, keep = 452, price = 520, up = 650, down = 672, x = 712}
 local GOLD_HEX, GREEN_HEX, DIM_HEX, RED_HEX, ORANGE_HEX = 'd9a16b', '8bd5ab', '8f8f94', 'ff6b6b', 'ffb35c'
@@ -299,7 +301,6 @@ function UI.ScrollTo(id)
     local page = UI.page
     if not page then return end
     local rows = D.OrderedRules()
-    for _, p in ipairs(D.Protected()) do rows[#rows + 1] = {rule = {id = p}} end
     for i, e in ipairs(rows) do
         if e.rule.id == id then
             local L = page.list
@@ -314,7 +315,7 @@ end
 ---------------------------------------------------------------------------------------------
 local STATUS_HEX = {waiting = ORANGE_HEX, cleaning = GOLD_HEX, target = GREEN_HEX, ready = GREEN_HEX, keep = RED_HEX,
     none = RED_HEX, failed = RED_HEX, locked = ORANGE_HEX, cursor = ORANGE_HEX, below = ORANGE_HEX, unreadable = RED_HEX,
-    done = GREEN_HEX, blocked = RED_HEX}
+    done = GREEN_HEX, blocked = RED_HEX, limit = RED_HEX, selling = GOLD_HEX}
 local STATUS_TIPS = {
     ready = 'Enough free slots.',
     below = 'Fewer free slots than the target. Click Clean up.',
@@ -331,13 +332,15 @@ local STATUS_TIPS = {
     autooff = 'Auto was turned off.',
     unreadable = 'The game does not show bag contents now.',
     done = 'Every listed stack that Keep allows is gone.',
+    limit = 'Every stack left is worth more than Maximum stack value (or has no known price).',
+    selling = 'Selling at the vendor: deleting waits until it is done.',
 }
 
 local function paintRows(page)
     local L, ordered, order = page.list, D.OrderedRules(), D.Order()
     local plan = D.plan
     local totals = plan and plan.scan.totals or {}
-    local prot = D.Protected()
+    local prot = {}                                  -- 1.5.0: protected items have their own tab
     local total = #ordered + #prot
     L.data = ordered
     L.offset = math.max(0, math.min(L.offset, total - ROWS))
@@ -406,9 +409,20 @@ function UI.Paint()
     page.report:SetChecked(D.ReportOn()); try(page.report, 'Paint')
     page.trash:SetChecked(D.TrashOn()); try(page.trash, 'Paint')
     page.gray:SetChecked(D.TrashIncluded()); try(page.gray, 'Paint')
+    page.limit:SetChecked(D.LimitOn()); try(page.limit, 'Paint')
+    page.sell:SetChecked(D.AutoSellOn()); try(page.sell, 'Paint')
+    if not try(page.promptSlots, 'HasFocus') then page.promptSlots:SetText(tostring(D.PromptSlots())) end
+    if not try(page.maxValue, 'HasFocus') then page.maxValue:SetText(UI.MoneyInput(D.MaxValue())) end
+    local sale = D.Selling() and D.sell or D.lastSale
+    if sale then
+        page.sellInfo:SetText(('%s: %d stack%s, %d item%s, %s'):format(D.Selling() and 'Selling' or 'Last sale', sale.stacks,
+            sale.stacks == 1 and '' or 's', sale.items, sale.items == 1 and '' or 's', money(sale.money or sale.value)))
+    else
+        page.sellInfo:SetText('')
+    end
     setEnabled(page.trashNow, D.TrashOn())
     for key, b in pairs(page.orderButtons) do paintTab(b, D.Order() == key) end
-    paintRows(page)
+    UI.PaintView(page)
     local plan = D.plan
     if plan then
         local hex = plan.free < plan.target and RED_HEX or GREEN_HEX
@@ -449,6 +463,170 @@ local function freeTip()
         lines[#lines + 1] = ('Next: %dx %s%s.'):format(plan.next.count, name or ('item:' .. plan.next.id), plan.rule and plan.rule.trash and ' (gray)' or '')
     end
     return 'Free slots', lines
+end
+
+---------------------------------------------------------------------------------------------
+-- Tabs (1.5.0): Your list | Candidates | Never destroy | History. The other tabs use one plain
+-- list: icon, name, three columns, an action button. Selecting a row only marks it.
+---------------------------------------------------------------------------------------------
+VIEW_COLS = {{x = 34, w = 300}, {x = 354, w = 80, right = true}, {x = 446, w = 110, right = true}, {x = 572, w = 120}, {x = 692, w = 50}}
+local VIEW_HEADS = {
+    candidates = {'ITEM', 'COUNT', 'VALUE', 'REASON', ''},
+    protected = {'ITEM', 'IN BAGS', 'VENDOR', '', 'X'},
+    destroyed = {'ITEM (ID)', 'COUNT', 'VALUE', 'WHEN', ''},
+    sold = {'ITEM (ID)', 'COUNT', 'VALUE', 'WHEN', ''},
+}
+UI.view, UI.historyKind = 'rules', 'destroyed'
+-- Copper as text for the Maximum stack value box (re-readable by D.ParseMoney).
+function UI.MoneyInput(c)
+    c = tonumber(c) or 0
+    local g, sv, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local t = {}
+    if g > 0 then t[#t + 1] = g .. 'g' end
+    if sv > 0 then t[#t + 1] = sv .. 's' end
+    if cc > 0 or #t == 0 then t[#t + 1] = cc .. 'c' end
+    return table.concat(t, ' ')
+end
+-- The reason a stack qualifies: Your list, Trash or both (an item that is both counts once).
+function UI.Reason(e)
+    if e.list and e.trash then return 'Your list, Trash' end
+    return e.list and 'Your list' or 'Trash'
+end
+
+function makeView(parent)
+    local V = CreateFrame('Frame', nil, parent)
+    place(V, 'TOPLEFT', LIST_X, LIST_Y)
+    V:SetSize(LIST_W, ROW * ROWS)
+    V.rows, V.offset = {}, 0
+    try(V, 'EnableMouseWheel', true)
+    V:SetScript('OnMouseWheel', function(self, delta) self.offset = self.offset - (delta or 0) * 3; UI.Paint() end)
+    local g = gold()
+    for i = 1, ROWS do
+        local r = CreateFrame('Button', nil, V)
+        r:SetSize(LIST_W - 10, ROW); place(r, 'TOPLEFT', 0, -(i - 1) * ROW)
+        local bg = r:CreateTexture(nil, 'BACKGROUND'); try(bg, 'SetAllPoints'); try(bg, 'SetColorTexture', 1, 1, 1, i % 2 == 0 and .03 or 0)
+        r.sel = r:CreateTexture(nil, 'BORDER'); try(r.sel, 'SetAllPoints'); try(r.sel, 'SetColorTexture', g[1], g[2], g[3], .16); r.sel:Hide()
+        r.iconButton = CreateFrame('Button', nil, r); r.iconButton:SetSize(22, 22); place(r.iconButton, 'LEFT', 6, 0)
+        r.icon = r.iconButton:CreateTexture(nil, 'ARTWORK'); try(r.icon, 'SetAllPoints'); try(r.icon, 'SetTexCoord', .07, .93, .07, .93)
+        r.iconButton:SetScript('OnEnter', function(self)
+            local d = r.data
+            if not (d and GameTooltip) then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            if d.bag and GameTooltip.SetBagItem then GameTooltip:SetBagItem(d.bag, d.slot)
+            elseif GameTooltip.SetItemByID then GameTooltip:SetItemByID(d.id) else GameTooltip:SetHyperlink('item:' .. d.id) end
+            GameTooltip:Show()
+        end)
+        r.iconButton:SetScript('OnLeave', hideTip)
+        r.cols = {}
+        for c = 1, 4 do
+            local col = VIEW_COLS[c]
+            r.cols[c] = label(r, '', col.x, -7, col.w, c == 1 and 13 or 12)
+            try(r.cols[c], 'SetWordWrap', false)
+            if col.right then try(r.cols[c], 'SetJustifyH', 'RIGHT') end
+        end
+        r.action = button(r, '', VIEW_COLS[5].x - 20, -1, 74, function() if r.data and r.data.Action then r.data.Action() end end)
+        try(r.action, 'SetHeight', 22)
+        hover(r.action, function() local d = r.data; if d and d.actionTip then return d.actionTip[1], {d.actionTip[2]} end end)
+        -- selecting a row only marks it: nothing is deleted
+        r:SetScript('OnClick', function() if r.data then UI.viewSelected = r.data.key; UI.Paint() end end)
+        r:Hide()
+        V.rows[i] = r
+    end
+    V.empty = dim(label(V, '', 8, -10, LIST_W - 20, 12))
+    V:Hide()
+    return V
+end
+
+local function tabButton(page, key, text, x, w, tipLines)
+    local b = button(page, text, x, -140, w, function() UI.view = key; UI.viewSelected = nil; page.view.offset = 0; UI.Paint() end)
+    hover(b, text, tipLines)
+    page.tabs[key] = b
+    return b
+end
+function UI.BuildTabs(page)
+    page.tabs = {}
+    tabButton(page, 'rules', 'Your list', 16, 96, {'The items you listed, with Keep and the order.'})
+    tabButton(page, 'candidates', 'Candidates', 116, 100, {'What may be deleted now, cheapest stack first.', 'Selecting a row deletes nothing.'})
+    tabButton(page, 'protected', 'Never destroy', 220, 112, {'Item IDs never deleted, offered or sold.'})
+    tabButton(page, 'history', 'History', 336, 84, {'The last 100 confirmed deletes, and sales apart.'})
+    page.histDestroyed = button(page, 'Destroyed', 470, -140, 92, function() UI.historyKind = 'destroyed'; page.view.offset = 0; UI.Paint() end)
+    page.histSold = button(page, 'Sold', 566, -140, 70, function() UI.historyKind = 'sold'; page.view.offset = 0; UI.Paint() end)
+    page.histClear = button(page, 'Clear history', 640, -140, 110, function() D.ClearHistory(UI.historyKind); UI.Paint() end)
+    hover(page.histClear, 'Clear history', {'Clears the list shown (Destroyed or Sold).', 'It is only a record: it cannot bring items back.'})
+    page.histNote = dim(label(page, 'A record only: deleted items cannot be restored.', 760, -145, 260, 11))
+end
+
+-- The data of the other tabs: {key, id, bag, slot, icon, cols = {4 texts}, alpha, actionText, Action, actionTip}
+local function viewData()
+    local out = {}
+    if UI.view == 'candidates' then
+        local plan = D.trash.plan
+        for _, e in ipairs(plan and plan.list or {}) do
+            local name, link = itemData(e.id)
+            local reason = UI.Reason(e)
+            if e.total == nil then reason = reason .. ' (no price)' elseif e.skipped then reason = reason .. ' (Next)' end
+            out[#out + 1] = {key = e.key, id = e.id, bag = e.bag, slot = e.slot, alpha = (e.total == nil or e.skipped) and .5 or 1,
+                cols = {link and link:gsub('[%[%]]', '') or name or ('item:' .. e.id), '\195\151' .. e.count, shortMoney(e.total), reason},
+                actionText = 'Protect', Action = function() D.ProtectStack(e.id) end,
+                actionTip = {'Protect', 'Adds the item to Never destroy: never deleted, offered or sold.'}}
+        end
+    elseif UI.view == 'protected' then
+        local totals = D.plan and D.plan.scan.totals or {}
+        for _, id in ipairs(D.Protected()) do
+            local name, link = itemData(id)
+            local _, unit = D.ItemQualityPrice(id)
+            out[#out + 1] = {key = 'p' .. id, id = id, cols = {link and link:gsub('[%[%]]', '') or name or ('item:' .. id),
+                tostring(totals[id] or 0), shortMoney(unit), ''}, actionText = 'x', Action = function() D.Unprotect(id) end,
+                actionTip = {'Remove from Never destroy', 'The item may be deleted or sold again (list or gray).'}}
+        end
+    elseif UI.view == 'history' then
+        for i, h in ipairs(D.History(UI.historyKind) or {}) do
+            local when = date and date('%Y-%m-%d %H:%M', h.t) or tostring(h.t)
+            out[#out + 1] = {key = 'h' .. i, id = h.id, cols = {('%s (%d)'):format(h.name or ('item:' .. h.id), h.id), '\195\151' .. h.count,
+                shortMoney(h.value), when}}
+        end
+    end
+    return out
+end
+UI.ViewData = viewData
+
+function UI.PaintView(page)
+    local rules = UI.view == 'rules'
+    for _, h in ipairs(page.ruleHeads) do if rules then h:Show() else h:Hide() end end
+    for key, b in pairs(page.tabs) do paintTab(b, UI.view == key) end
+    local hist = UI.view == 'history'
+    for _, b in ipairs({page.histDestroyed, page.histSold, page.histClear, page.histNote}) do if hist then b:Show() else b:Hide() end end
+    if hist then paintTab(page.histDestroyed, UI.historyKind == 'destroyed'); paintTab(page.histSold, UI.historyKind == 'sold') end
+    if rules then
+        page.list:Show(); page.view:Hide()
+        for _, h in ipairs(page.viewHeads) do h:Hide() end
+        paintRows(page)
+        return
+    end
+    page.list:Hide(); page.view:Show()
+    local heads = VIEW_HEADS[hist and UI.historyKind or UI.view]
+    for i, h in ipairs(page.viewHeads) do h:SetText(heads[i]); h:Show() end
+    local V, data = page.view, viewData()
+    V.offset = math.max(0, math.min(V.offset, #data - ROWS))
+    for i = 1, ROWS do
+        local r, d = V.rows[i], data[V.offset + i]
+        r.data = d
+        if d then
+            local _, _, icon = itemData(d.id)
+            try(r.icon, 'SetTexture', icon or QUESTION)
+            for c = 1, 4 do r.cols[c]:SetText(d.cols[c] or '') end
+            try(r.cols[1], 'SetAlpha', d.alpha or 1)
+            if d.actionText then r.action:SetText(d.actionText); r.action:Show() else r.action:Hide() end
+            if UI.viewSelected == d.key then r.sel:Show() else r.sel:Hide() end
+            r:Show()
+        else
+            r:Hide()
+        end
+    end
+    local EMPTY = {candidates = 'Nothing may be deleted now (Never destroy, Keep, value limit and locks apply).',
+        protected = 'No protected items. Use Protect next to Add, in the offer or on Candidates.',
+        history = UI.historyKind == 'sold' and 'No sales yet.' or 'No deletes yet.'}
+    V.empty:SetText(#data == 0 and EMPTY[UI.view] or '')
 end
 
 ---------------------------------------------------------------------------------------------
@@ -534,8 +712,8 @@ function UI.Build(page)
         if kind == 'item' and id then ClearCursor(); UI.Protect(id); return end   -- an item held on the cursor
         if UI.Protect(page.addBox:GetText()) then page.addBox:SetText('') end
     end)
-    hover(page.protectButton, 'Protect', {'Never delete or offer this item ID, also when it is gray.',
-        'Protection wins over the list. Click with an item on the cursor, or use the box.'})
+    hover(page.protectButton, 'Protect (Never destroy)', {'Never delete, offer or sell this item ID, also when it is gray or listed.',
+        'Wins over the list and Auto-sell. Click with an item on the cursor, or use the box.', 'See and remove them on the Never destroy tab.'})
     page.addMsg = label(page, '', 478, y - 5, 300, 12)
 
     -- column heads
@@ -545,13 +723,14 @@ function UI.Build(page)
         if right then try(l, 'SetJustifyH', 'RIGHT') end
         return l
     end
-    head('ITEM', COL.name, 200)
-    head('IN BAGS', COL.bags - 20, 60, true)
-    head('KEEP', COL.keep + 6, 50)
     page.priceHead = head('AH PRICE', COL.price, 110, true)
-    head('PRIORITY', COL.up - 8, 70)
-    head('X', COL.x + 6, 20)
+    page.ruleHeads = {head('ITEM', COL.name, 200), head('IN BAGS', COL.bags - 20, 60, true), head('KEEP', COL.keep + 6, 50),
+        page.priceHead, head('PRIORITY', COL.up - 8, 70), head('X', COL.x + 6, 20)}
     page.list = makeList(page)
+    page.viewHeads = {}
+    for i, c in ipairs(VIEW_COLS) do page.viewHeads[i] = head('', c.x, c.w, c.right) end
+    page.view = makeView(page)
+    UI.BuildTabs(page)
 
     -- bottom: free slots / target, status, Clean up / Stop, the last run
     local by = LIST_Y - ROW * ROWS - 16
@@ -580,29 +759,67 @@ function UI.Build(page)
     hover(page.stop, 'Stop', {'Ends the clean up now.'})
     page.last = label(page, '', 22, by - 34, 600, 12)
 
-    -- trash offer (1.4.0): its own line under the run
+    -- clean-up offer, gray items, value limit, selling (1.4.0 / 1.5.0)
+    local function toggle(x, y)
+        if kit().toggle then return kit().toggle(page, x, y - 2) end
+        local c = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); c:SetPoint('TOPLEFT', x, y); return c
+    end
     local ty = by - 70
     local tline = page:CreateTexture(nil, 'ARTWORK'); tline:SetSize(LIST_W, 1); place(tline, 'TOPLEFT', LIST_X, ty + 12)
     try(tline, 'SetColorTexture', T.line[1], T.line[2], T.line[3], 1)
     label(page, 'Offer to delete cheapest trash when bags are full', 22, ty - 4, 340, 13)
-    if kit().toggle then page.trash = kit().toggle(page, 366, ty - 2) else
-        page.trash = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.trash:SetPoint('TOPLEFT', 366, ty)
-    end
+    page.trash = toggle(366, ty)
     page.trash:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetTrashOffer(self:GetChecked()); UI.Paint() end)
-    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your ordinary bags are full, a window offers the stack with the',
-        'lowest vendor value (price x pieces): listed items, and gray items when included.', 'Deletes only when you click Delete. Cancel: no new offer until the bags fill up again.'})
-    page.trashNow = button(page, 'Offer now', 420, ty, 100, function()
+    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your ordinary bags reach the free-slot threshold, a window offers',
+        'the stack with the lowest vendor value (price x pieces): listed items, and gray items when included.',
+        'Deletes only when you click Delete. Cancel: no new offer until free slots rise above the threshold.'})
+    label(page, 'Prompt when free bag slots are at or below', 420, ty - 4, 280, 13)
+    page.promptSlots = edit(page, 700, ty, 36, true)
+    try(page.promptSlots, 'SetMaxLetters', 2)
+    local function commitPrompt(self)
+        if not D.SetPromptSlots(self:GetText()) then
+            self:SetText(tostring(D.PromptSlots()))
+            addMessage(('Prompt threshold: 0 to %d.'):format(D.PROMPT_MAX), true)
+        end
+    end
+    page.promptSlots:SetScript('OnEnterPressed', function(self) commitPrompt(self); try(self, 'ClearFocus') end)
+    page.promptSlots:SetScript('OnEditFocusLost', commitPrompt)
+    page.promptSlots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.PromptSlots())); try(self, 'ClearFocus') end)
+    hover(page.promptSlots, 'Prompt when free bag slots are at or below', {'0 = when your bags are full. 2 = already at 2 free slots.',
+        'Ordinary bags only: profession, soul and reagent bags do not count.'})
+    page.trashNow = button(page, 'Offer now', 750, ty, 100, function()
         local ok, why = D.OfferTrash()
         if not ok and why then addMessage(why, false); D.Say(why) end
     end)
-    hover(page.trashNow, 'Offer now', {'Opens the offer now (bags must be full).', 'Also lifts a Cancel. Chat: /ngcd trash'})
+    hover(page.trashNow, 'Offer now', {'Starts a clean-up now, at any number of free slots.', 'Forgets Next skips and lifts a Cancel. Chat: /ngcd trash'})
     local gy = ty - 30
     label(page, 'Include all gray items', 22, gy - 4, 340, 13)
-    if kit().toggle then page.gray = kit().toggle(page, 366, gy - 2) else
-        page.gray = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.gray:SetPoint('TOPLEFT', 366, gy)
-    end
+    page.gray = toggle(366, gy)
     page.gray:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetIncludeTrash(self:GetChecked()); UI.Paint() end)
     hover(page.gray, 'Include all gray items', {'Besides the items on your list, also includes all gray items (trash), without adding them to the list manually.'})
+    label(page, 'Maximum stack value', 420, gy - 4, 150, 13)
+    page.limit = toggle(572, gy)
+    page.limit:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetLimitOn(self:GetChecked()); UI.Paint() end)
+    hover(page.limit, 'Maximum stack value', {'On: stacks worth more than this (vendor price x pieces) are never', 'offered or deleted. A stack without a known price is not deleted either.',
+        'Destroying only: selling at vendors ignores it.'})
+    page.maxValue = edit(page, 618, gy, 96)
+    try(page.maxValue, 'SetMaxLetters', 16)
+    local function commitValue(self)
+        local c = D.ParseMoney(self:GetText())
+        if not (c and D.SetMaxValue(c)) then addMessage('Maximum stack value: e.g. 1g 50s, 75s or 1.5', true) end
+        self:SetText(UI.MoneyInput(D.MaxValue()))
+    end
+    page.maxValue:SetScript('OnEnterPressed', function(self) commitValue(self); try(self, 'ClearFocus') end)
+    page.maxValue:SetScript('OnEditFocusLost', commitValue)
+    page.maxValue:SetScript('OnEscapePressed', function(self) self:SetText(UI.MoneyInput(D.MaxValue())); try(self, 'ClearFocus') end)
+    hover(page.maxValue, 'Maximum stack value', {'Gold, silver, copper: 1g 50s, 75s, 20c or 1.5 (gold).', 'Used only while the switch is on.'})
+    local sy = gy - 30
+    label(page, 'Auto-sell eligible items at vendors', 22, sy - 4, 340, 13)
+    page.sell = toggle(366, sy)
+    page.sell:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetAutoSell(self:GetChecked()); UI.Paint() end)
+    hover(page.sell, 'Auto-sell eligible items at vendors', {'When a vendor opens, sells your listed items and (when included) gray items.',
+        'Never destroy items are never sold. Keep: only the pieces above it are sold.', 'Maximum stack value does not apply. Unsold items stay in your bags.'})
+    page.sellInfo = dim(label(page, '', 420, sy - 4, 580, 12)); try(page.sellInfo, 'SetWordWrap', false)
 
     hookInsertLink()
     -- the Delete next prompt stands in for the page while a run waits and the page is closed
@@ -683,8 +900,9 @@ function UI.UpdatePrompt()
 end
 
 ---------------------------------------------------------------------------------------------
--- Trash offer window: one frame, changed in place. Icon, name, pieces, total vendor value;
--- Delete (the click is the hardware event DeleteCursorItem needs) and Cancel. Shift-drag moves.
+-- Offer window: one frame, changed in place. Icon, name, pieces, total vendor value, why it
+-- qualifies; Delete (the click is the hardware event DeleteCursorItem needs), Next (skip it in this
+-- clean-up), Protect (Never destroy) and Cancel. Shift-drag moves.
 ---------------------------------------------------------------------------------------------
 local offerFrame
 local function offerPos()
@@ -695,7 +913,7 @@ end
 local function makeOffer()
     local g, T = gold(), theme()
     local f = CreateFrame('Frame', 'NgcDestroyerTrashOffer', UIParent, 'BackdropTemplate')
-    f:SetSize(330, 128)
+    f:SetSize(400, 146)
     f:SetFrameStrata('DIALOG')
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -703,7 +921,7 @@ local function makeOffer()
     local pos = offerPos()
     f:SetPoint(pos.point or 'CENTER', UIParent, pos.point or 'CENTER', pos.x or 0, pos.y or 80)
     skin(f, T.bg, {g[1], g[2], g[3], .9})
-    f.head = label(f, 'Bags full: delete this stack?', 12, -10, 306, 13); try(f.head, 'SetTextColor', g[1], g[2], g[3])
+    f.head = label(f, 'Free a bag slot: delete this stack?', 12, -10, 376, 13); try(f.head, 'SetTextColor', g[1], g[2], g[3])
     f.iconButton = CreateFrame('Button', nil, f); f.iconButton:SetSize(36, 36); place(f.iconButton, 'TOPLEFT', 12, -32)
     f.icon = f.iconButton:CreateTexture(nil, 'ARTWORK'); try(f.icon, 'SetAllPoints'); try(f.icon, 'SetTexCoord', .07, .93, .07, .93)
     f.iconButton:SetScript('OnEnter', function(self)
@@ -714,13 +932,18 @@ local function makeOffer()
         GameTooltip:Show()
     end)
     f.iconButton:SetScript('OnLeave', hideTip)
-    f.name = label(f, '', 56, -32, 262, 13); try(f.name, 'SetWordWrap', false)
-    f.value = label(f, '', 56, -52, 262, 12)
-    f.note = dim(label(f, '', 12, -74, 306, 11)); try(f.note, 'SetWordWrap', false)
-    f.delete = button(f, 'Delete', 12, -94, 150, function() return D.DeleteTrash() end)
-    f.cancel = button(f, 'Cancel', 168, -94, 150, function() return D.CancelTrash() end)
-    hover(f.delete, 'Delete', {'Deletes this whole stack (one free slot).', 'Checks the slot and your bags again first.'})
-    hover(f.cancel, 'Cancel', {'Nothing is deleted. No new offer until your bags fill up again', 'or you click Offer now (/ngcd trash).'})
+    f.name = label(f, '', 56, -32, 332, 13); try(f.name, 'SetWordWrap', false)
+    f.value = label(f, '', 56, -52, 332, 12)
+    f.reason = dim(label(f, '', 56, -70, 332, 11))
+    f.note = dim(label(f, '', 12, -90, 376, 11)); try(f.note, 'SetWordWrap', false)
+    f.delete = button(f, 'Delete', 12, -110, 90, function() return D.DeleteTrash() end)
+    f.next = button(f, 'Next', 106, -110, 90, function() return D.SkipTrash() end)
+    f.protect = button(f, 'Protect', 200, -110, 90, function() local o = D.trash.offer; if o then return D.ProtectStack(o.id) end end)
+    f.cancel = button(f, 'Cancel', 294, -110, 94, function() return D.CancelTrash() end)
+    hover(f.delete, 'Delete', {'Deletes this whole stack (one free slot).', 'Checks the slot, the rules and your bags again first.'})
+    hover(f.next, 'Next', {'Skips this stack in this clean-up and shows the next one.', 'Not saved: a new clean-up offers it again.'})
+    hover(f.protect, 'Protect', {'Adds the item to Never destroy: never deleted, offered or sold', '(also when it is gray or on your list). Shows the next stack.'})
+    hover(f.cancel, 'Cancel', {'Nothing is deleted. No automatic offer until your free slots rise', 'above the threshold and drop again, or Offer now (/ngcd trash).'})
     f:RegisterForDrag('LeftButton')
     f:SetScript('OnDragStart', function(self) if IsShiftKeyDown and IsShiftKeyDown() then self.moving = true; self:StartMoving() end end)
     f:SetScript('OnDragStop', function(self)
@@ -745,9 +968,11 @@ function UI.UpdateTrash()
     offerFrame.name:SetText(('%s \195\151%d'):format((D.ItemLink(o.id, o.link):gsub('[%[%]]', '')), o.count))
     offerFrame.value:SetText(('Value: %s  |cff%s(%s each)|r'):format(money(o.total), DIM_HEX, money(o.unit)))
     local deleting = D.pending ~= nil and D.pending.run == t.run
-    offerFrame.note:SetText(D.TRASH_NOTES[deleting and 'deleting' or t.note]
-        or (o.trash and 'Gray item with the lowest vendor value.' or 'Listed item with the lowest vendor value.'))
-    setEnabled(offerFrame.delete, not deleting)
+    offerFrame.reason:SetText('Why: ' .. UI.Reason(o))
+    offerFrame.note:SetText(D.TRASH_NOTES[deleting and 'deleting' or D.Selling() and 'selling' or t.note] or 'The stack with the lowest vendor value.')
+    setEnabled(offerFrame.delete, not deleting and not D.Selling())
+    setEnabled(offerFrame.next, not deleting)
+    setEnabled(offerFrame.protect, not deleting)
     offerFrame:Show()
 end
 
@@ -757,6 +982,7 @@ D.OnChange(function(what)
         UI.UpdatePrompt()
     end
     if what == 'trash' or what == 'items' or what == 'settings' then UI.UpdateTrash() end
+    if what == 'trash' or what == 'history' then UI.Paint() end      -- Candidates / History tabs, Auto-sell line
 end)
 
 if API and API.RegisterModule then

@@ -22,7 +22,7 @@ local addonName, ns = ...
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.4.0'}
+local D = {VERSION = '1.5.0'}
 ns.D = D
 _G.NgcDestroyer = D
 
@@ -31,13 +31,16 @@ D.INPUT_THROTTLE = .3          -- seconds between two deletes (a double click de
 D.CONFIRM_TIMEOUT = 3          -- seconds to wait for the bags to show a delete
 D.MAX_FAILS = 3                -- failed deletes in a row before a run gives up
 D.KEEP_MAX = 99999
+D.VALUE_MAX, D.VALUE_DEFAULT = 99999999, 10000   -- Maximum stack value in copper (default 1g; off by default)
+D.PROMPT_MAX = 20                               -- Prompt when free bag slots are at or below: 0..20
+D.HISTORY_MAX = 100                             -- entries kept per history (destroyed, sold)
 D.SLOTS_MIN, D.SLOTS_MAX, D.SLOTS_DEFAULT = 1, 99, 1
 D.ORDERS = {'manual', 'ah', 'vendor'}
 D.ORDER_NAMES = {manual = 'Manual', ah = 'AH price', vendor = 'Vendor price'}
 D.STATUS = {ready = 'Ready', waiting = 'Click Delete next', cleaning = 'Cleaning', target = 'Target reached',
     none = 'No eligible items', keep = 'Keep limit reached', locked = 'Item locked', cursor = 'Cursor busy',
     failed = 'Delete failed', stopped = 'Stopped', below = 'Below target', autooff = 'Auto off', unreadable = 'Bags unreadable',
-    done = 'Bags cleaned', blocked = 'Blocked by the game'}
+    done = 'Bags cleaned', blocked = 'Blocked by the game', limit = 'Over value limit', selling = 'Selling at vendor'}
 D.MODE_NAMES = {manual = 'Clean up', auto = 'Auto', all = 'Clean bags now'}
 
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
@@ -109,7 +112,27 @@ local function clean(m)
         local id = tonumber(v)
         if id and id > 0 and id == math.floor(id) and not pseen[id] then pseen[id] = true; prot[#prot + 1] = id end
     end
-    m.protected = prot                              -- protected item ids: never deleted, never offered
+    m.protected = prot                              -- Never destroy: item ids never deleted, offered or sold
+    -- 1.5.0: Maximum stack value (off unless turned on; the value is kept apart from the switch, so
+    -- 0 is a real limit), Prompt when free bag slots are at or below (0 = full bags), Auto-sell
+    -- (off unless turned on), the history of confirmed deletes and sales
+    m.maxValueOn = m.maxValueOn == true
+    local mv = D.ParseCount(m.maxValue, D.VALUE_MAX)
+    m.maxValue = mv or D.VALUE_DEFAULT
+    m.promptSlots = D.ParseCount(m.promptSlots, D.PROMPT_MAX) or 0
+    m.autoSell = m.autoSell == true
+    local h = type(m.history) == 'table' and m.history or {}
+    local function list(t)
+        local out = {}
+        for _, e in ipairs(type(t) == 'table' and t or {}) do
+            if type(e) == 'table' and tonumber(e.id) and tonumber(e.count) and #out < D.HISTORY_MAX then
+                out[#out + 1] = {t = tonumber(e.t) or 0, id = tonumber(e.id), name = type(e.name) == 'string' and e.name or nil,
+                    count = tonumber(e.count), value = tonumber(e.value)}
+            end
+        end
+        return out
+    end
+    m.history = {destroyed = list(h.destroyed), sold = list(h.sold)}
     if type(m.chars) ~= 'table' then m.chars = {} end
     cleaned[m] = true
 end
@@ -137,6 +160,39 @@ function D.ReportOn() return D.ModuleDB().report ~= false end
 function D.TrashOn() return D.ModuleDB().trashOffer ~= false end
 function D.TrashIncluded() return D.ModuleDB().includeTrash ~= false end
 function D.Protected() return D.ModuleDB().protected end
+function D.LimitOn() return D.ModuleDB().maxValueOn == true end
+function D.MaxValue() return D.ModuleDB().maxValue end
+function D.PromptSlots() return D.ModuleDB().promptSlots end
+function D.AutoSellOn() return D.ModuleDB().autoSell == true end
+function D.SetLimitOn(on) D.ModuleDB().maxValueOn = on and true or false; D.Changed('settings') end
+function D.SetMaxValue(copper)
+    local n = D.ParseCount(copper, D.VALUE_MAX)
+    if not n then return false end
+    D.ModuleDB().maxValue = n
+    D.Changed('settings')
+    return true
+end
+function D.SetPromptSlots(v)
+    local n = D.ParseCount(v, D.PROMPT_MAX)
+    if not n then return false end
+    D.ModuleDB().promptSlots = n
+    D.Changed('settings')
+    return true
+end
+-- Money text: "1g 50s", "1.5" (gold), "75s", "20c", "1g20s5c" -> copper; nil when unreadable.
+function D.ParseMoney(text)
+    if type(text) == 'number' then return text >= 0 and math.floor(text) or nil end
+    text = trim(text):lower():gsub('%s+', '')
+    if text == '' then return nil end
+    if text:match('^%d+%.?%d*$') then return math.floor(tonumber(text) * 10000 + .5) end
+    local total, rest = 0, text
+    for n, unit in text:gmatch('(%d+)([gsc])') do
+        total = total + tonumber(n) * (unit == 'g' and 10000 or unit == 's' and 100 or 1)
+    end
+    rest = text:gsub('%d+[gsc]', '')
+    if rest ~= '' then return nil end
+    return total
+end
 function D.IsProtected(id)
     for _, p in ipairs(D.Protected()) do if p == id then return true end end
     return false
@@ -289,15 +345,27 @@ local function slotInfo(bag, slot)
     end
 end
 D.SlotInfo = slotInfo
+D.Now = now
 local function pickup(bag, slot)
     if C_Container and C_Container.PickupContainerItem then return C_Container.PickupContainerItem(bag, slot) end
     if PickupContainerItem then return PickupContainerItem(bag, slot) end
+end
+D.Pickup = pickup
+-- Money as text: NgcFarm's format when there is one.
+function D.MoneyText(c)
+    if type(c) ~= 'number' then return 'no price' end
+    if API and API.Money then return API.Money(c) end
+    c = math.floor(c + .5)
+    local g, sv, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    if g > 0 then return ('%dg %ds %dc'):format(g, sv, cc) end
+    if sv > 0 then return ('%ds %dc'):format(sv, cc) end
+    return ('%dc'):format(cc)
 end
 
 -- scan = {free, slots (ordinary bags), special = {pool...}, stacks = {stack...}, totals[id], bySlot["bag:slot"]}
 -- stack = {bag, slot, id, count, locked, link, general (in an ordinary bag)}
 function D.Scan()
-    local s = {free = 0, slots = 0, special = {}, stacks = {}, totals = {}, bySlot = {}}
+    local s = {free = 0, slots = 0, special = {}, stacks = {}, totals = {}, bySlot = {}, empty = {}}
     local pools = {}
     for _, b in ipairs(D.Bags()) do
         local n = numSlots(b.bag)
@@ -319,7 +387,9 @@ function D.Scan()
             end
             for slot = 1, n do
                 local info = slotInfo(b.bag, slot)
-                if info and not (readable(info.itemID) and readable(info.count)) then
+                if not info and key == nil then
+                    s.empty[#s.empty + 1] = {bag = b.bag, slot = slot}     -- a free ordinary slot (selling: Keep split)
+                elseif info and not (readable(info.itemID) and readable(info.count)) then
                     s.unreadable = true
                 elseif info and info.itemID then
                     local st = {bag = b.bag, slot = slot, id = info.itemID, count = info.count, locked = info.locked,
@@ -376,6 +446,28 @@ function D.QualifyContext()
     return {rules = rules, protected = prot, trash = D.TrashIncluded()}
 end
 -- Returns 'rule', rule | 'trash' | nil, why ('protected' | 'unknown' | 'unlisted').
+-- Maximum stack value (destroying only, never selling): when on, a stack goes only when its value
+-- (vendor price per piece x pieces) is known and not above the limit. No price = not known, never 0.
+function D.ValueBlocked(id, count)
+    if not D.LimitOn() then return false end
+    local _, unit = itemInfo(id)
+    if unit == nil then return true, 'noprice' end
+    if unit * count > D.MaxValue() then return true, 'limit' end
+    return false
+end
+-- Value of a stack at a vendor: price per piece x pieces; nil when the price is not loaded.
+function D.StackValue(id, count)
+    local _, unit = itemInfo(id)
+    return unit and unit * count or nil, unit
+end
+function D.ItemName(id, link)
+    local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local name = info and info(id)
+    if type(name) == 'string' and readable(name) then return name end
+    if type(link) == 'string' then local n = link:match('|h%[(.-)%]|h'); if n then return n end end
+    return 'item:' .. id
+end
+D.RequestItem = requestItem
 function D.Qualify(id, slotQuality, ctx)
     ctx = ctx or D.QualifyContext()
     if ctx.protected[id] then return nil, 'protected' end
@@ -495,7 +587,7 @@ function D.Plan(scan, ordered, all)
             list[#list + 1] = st
         end
     end
-    local sawKeep, sawLocked = false, false
+    local sawKeep, sawLocked, sawLimit = false, false, false
     for _, e in ipairs(ordered) do
         local list = byId[e.rule.id]
         if list then
@@ -506,6 +598,8 @@ function D.Plan(scan, ordered, all)
                     sawKeep = true
                 elseif st.locked then
                     sawLocked = true
+                elseif D.ValueBlocked(st.id, st.count) then
+                    sawLimit = true
                 else
                     ok[#ok + 1] = st
                     remaining = remaining - st.count
@@ -519,7 +613,7 @@ function D.Plan(scan, ordered, all)
             end
         end
     end
-    if not plan.next then plan.reason = sawLocked and 'locked' or sawKeep and 'keep' or 'none' end
+    if not plan.next then plan.reason = sawLocked and 'locked' or sawKeep and 'keep' or sawLimit and 'limit' or 'none' end
     if scan.unreadable then plan.need, plan.next, plan.reason = false, nil, 'unreadable' end
     return plan
 end
@@ -554,7 +648,7 @@ function D.Start(mode)
     return D.run
 end
 
-local FINISH = {target = 'target', keep = 'keep', none = 'none', failed = 'failed', stopped = 'stopped',
+local FINISH = {target = 'target', keep = 'keep', none = 'none', failed = 'failed', stopped = 'stopped', limit = 'limit',
     autooff = 'autooff', unreadable = 'unreadable', done = 'done', blocked = 'blocked'}
 -- The plan the current run works by: Clean bags now ignores the Free slots target.
 local function planFor(scan) return D.Plan(scan, nil, D.run ~= nil and D.run.mode == 'all') end
@@ -600,6 +694,7 @@ function D.CheckPending(scan, timedOut)
         if D.run == run then run.fails = 0 end
         D.session = (D.session or 0) + 1
         D.Report(p.id, p.count, p.link)
+        D.AddHistory('destroyed', p.id, p.count, p.link)        -- once: the pending delete is gone now
         return 'deleted'
     end
     if timedOut or (same and not st.locked and now() - p.at >= 1) then
@@ -640,6 +735,7 @@ end
 function D.Evaluate(why)
     local scan = D.Scan()
     if D.pending then D.CheckPending(scan) end
+    if D.SellOnBags then D.SellOnBags(scan) end                    -- a sale waiting for the bags (Sell.lua)
     local plan = planFor(scan)
     D.plan = plan
     if D.run then
@@ -686,6 +782,7 @@ local lastAttempt
 function D.DeleteNext()
     local run = D.run
     if not run then return end
+    if D.Selling() then D.SetStatus('selling'); return end   -- never selling and destroying at once
     local t = now()
     if lastAttempt and t - lastAttempt < D.INPUT_THROTTLE then return end
     if D.pending then
@@ -710,7 +807,7 @@ function D.DeleteNext()
     if not (info and info.itemID == st.id and info.count == st.count and not info.locked) then D.SetStatus('waiting'); return end
     local kind, rule = D.Qualify(st.id, info.quality)               -- protected, still listed / gray?
     local keep = kind == 'rule' and (rule.keep or 0) or 0
-    if not kind or (scan.totals[st.id] or 0) - st.count < keep then D.SetStatus('waiting'); return end
+    if not kind or (scan.totals[st.id] or 0) - st.count < keep or D.ValueBlocked(st.id, st.count) then D.SetStatus('waiting'); return end
     pickup(st.bag, st.slot)
     local kind, id = GetCursorInfo()
     if kind ~= 'item' or id ~= st.id then
@@ -738,6 +835,10 @@ end
 -- by itself. The game's own message stays as it is.
 function D.Blocked(func)
     func = type(func) == 'string' and func ~= '' and func or 'an action'
+    if D.Selling() and D.StopSelling then          -- selling at a vendor: stop, never retried
+        D.StopSelling('blocked', func)
+        return
+    end
     if D.trash.deleting then                       -- the trash offer's Delete click (D.DeleteTrash ends the offer)
         D.trash.blocked = true
         say(('the game blocked %s. Nothing is retried.'):format(func))
@@ -803,65 +904,116 @@ function D.Marks()
 end
 
 ---------------------------------------------------------------------------------------------
--- Offer when bags are full: when the ordinary bags are full, offer to delete the cheapest stack
--- that may go (D.Qualify: listed items, gray items with Include all gray items; never protected).
---   * cheapest = vendor price per piece (item info) x pieces in the stack; the whole stack goes,
---     so one ordinary slot gets free. An item whose info is not loaded yet is skipped (its price
---     is unknown, never 0; its quality unknown, never gray) and asked for; the offer is decided
---     again when the info arrives. Include all gray items off: listed items only.
---   * skipped: locked stacks, stacks in special bags (they free no ordinary slot), and stacks a
---     rule's Keep protects (a listed item goes only while pieces in bags - stack >= Keep)
---   * full = no free slot in the ordinary bags; free slots of profession/soul/reagent bags do not count
---   * one window; it changes in place on events. Cancel holds offers until the bags are not full
---     and fill up again, or until Offer now / /ngcd trash. Off: the window closes, no offers.
---   * delete only from the Delete button's OnClick (D.DeleteTrash): the slot, its count and full
---     bags are checked again first; when anything changed the offer is refreshed, nothing deleted.
--- D.trash = {full, suppressed, offer = {bag, slot, id, count, link, unit, total, trash}, plan, note, run}
+-- History (1.5.0): the last 100 confirmed deletes and, apart, the last 100 confirmed sales.
+-- Written only when the bags confirmed the stack gone (once per delete / sale). It is a record:
+-- deleted items cannot be brought back from it.
 ---------------------------------------------------------------------------------------------
-local trash = {full = false, suppressed = false, run = {mode = 'trash', stacks = 0, items = 0, fails = 0}}
+function D.History(kind) return D.ModuleDB().history[kind] end
+function D.AddHistory(kind, id, count, link, value)
+    local list = D.History(kind)
+    if not list then return end
+    if value == nil then value = D.StackValue(id, count) end
+    table.insert(list, 1, {t = time and time() or 0, id = id, name = D.ItemName(id, link), count = count, value = value})
+    while #list > D.HISTORY_MAX do table.remove(list) end
+    D.Notify('history')
+end
+function D.ClearHistory(kind)
+    local h = D.ModuleDB().history
+    if kind then h[kind] = {} else h.destroyed, h.sold = {}, {} end
+    D.Notify('history')
+end
+-- Selling at a vendor runs apart (Sell.lua); while it runs nothing is destroyed.
+function D.Selling() return D.sell ~= nil and D.sell.active == true end
+
+---------------------------------------------------------------------------------------------
+-- Offer (clean-up prompt): when the free slots of the ordinary bags are at or below "Prompt when
+-- free bag slots are at or below" (0 = full bags), offer to delete the cheapest stack that may go.
+--   * candidates = D.Qualify (listed items, gray items with Include all gray items; never Never
+--     destroy items), Keep (whole stacks only: pieces in bags - stack >= Keep), Maximum stack value
+--     when on, not locked, ordinary bags only (a stack in a special bag frees no ordinary slot)
+--   * cheapest = vendor price per piece (item info) x pieces; an unloaded price is not 0: such a
+--     stack is listed (no price) but never offered, and the info is asked for
+--   * free slots of profession/soul/reagent bags never count
+--   * a session: automatic when the free slots drop to the threshold (ends when they rise above
+--     it), or manual (Offer now, /ngcd trash: also above the threshold). Next skips the offered
+--     stack for this session only (never saved); once every candidate was skipped the offer
+--     closes, no loop. A new session (a new drop, or a manual start) forgets the skips.
+--   * Cancel ends the session; no automatic prompt until the free slots rose above the threshold
+--     and dropped to it again. Offer now always works.
+--   * one window; it changes in place on events. Off: the window closes, no automatic prompts
+--   * delete only from the Delete button's OnClick (D.DeleteTrash): the slot, its count, the
+--     rules and the threshold are checked again first; when anything changed the offer is
+--     refreshed and nothing is deleted.
+-- D.trash = {low, suppressed, session = {manual}, skipped, offer, plan, note, run}
+---------------------------------------------------------------------------------------------
+local trash = {low = false, suppressed = false, skipped = {}, run = {mode = 'trash', stacks = 0, items = 0, fails = 0}}
 D.trash = trash
 D.TRASH_NOTES = {cursor = 'Empty your cursor first.', changed = 'Your bags changed: offer updated.',
-    deleting = 'Deleting...', failed = 'The game did not delete it.', loading = 'Loading item prices...'}
+    deleting = 'Deleting...', failed = 'The game did not delete it.', loading = 'Loading item prices...',
+    selling = 'Selling at the vendor: wait until it is done.', protected = 'Protected: offer updated.'}
 
+local function stackKey(st) return st.bag .. ':' .. st.slot .. ':' .. st.id end
+D.StackKey = stackKey
 local function cheaper(a, b)
-    if not b then return true end
+    if (a.total == nil) ~= (b.total == nil) then return b.total == nil end      -- no price: last
     if a.total ~= b.total then return a.total < b.total end
     if a.count ~= b.count then return a.count < b.count end
     if a.bag ~= b.bag then return a.bag < b.bag end
     return a.slot < b.slot
 end
 
--- Pure (apart from asking the client for missing item info): the offer's plan from a scan.
--- plan = {scan, full, best (the stack to offer), unloaded (stacks that may qualify but whose item
--- info is missing), locked, kept (Keep protects a stack), reason ('unreadable' | 'notfull' | 'none' | 'loading')}
+-- The candidates from a scan (pure, apart from asking for missing item info). Also the preview.
+-- plan = {scan, low, threshold, list = {entry...} (cheapest first, no price last), best (first
+-- priced and not skipped), unloaded, locked, kept, limited, allSkipped,
+-- reason ('unreadable' | 'none' | 'loading' | 'skipped')}
+-- entry = {bag, slot, id, count, link, unit, total (nil: no price), list (Your list), trash (gray),
+-- key, skipped}
 function D.TrashPlan(scan)
     scan = scan or D.Scan()
-    local plan = {scan = scan, full = scan.slots > 0 and scan.free == 0, unloaded = 0}
-    if scan.unreadable then plan.full, plan.reason = false, 'unreadable'; return plan end
+    local threshold = D.PromptSlots()
+    local plan = {scan = scan, threshold = threshold, low = scan.slots > 0 and scan.free <= threshold, unloaded = 0, list = {}}
+    if scan.unreadable then plan.low, plan.reason = false, 'unreadable'; return plan end
     local ctx = D.QualifyContext()
     for _, st in ipairs(scan.stacks) do
         if st.general then
             local kind, r = D.Qualify(st.id, st.quality, ctx)
-            local unit
-            if kind then unit = select(2, D.ItemQualityPrice(st.id)) end
-            if (kind and unit == nil) or r == 'unknown' then
-                plan.unloaded = plan.unloaded + 1
-                if plan.full then requestItem(st.id) end
-            elseif kind then
+            if kind then
+                local total, unit = D.StackValue(st.id, st.count)
+                local blocked = D.ValueBlocked(st.id, st.count)
                 if st.locked then
                     plan.locked = true
                 elseif kind == 'rule' and (scan.totals[st.id] or 0) - st.count < (r.keep or 0) then
                     plan.kept = true
+                elseif blocked then
+                    plan.limited = true
+                    if unit == nil then plan.unloaded = plan.unloaded + 1; requestItem(st.id) end
                 else
-                    local c = {bag = st.bag, slot = st.slot, id = st.id, count = st.count, link = st.link, unit = unit,
-                        total = unit * st.count, trash = kind == 'trash'}
-                    if cheaper(c, plan.best) then plan.best = c end
+                    local gray = ctx.trash and D.ItemQuality(st.id, st.quality) == D.POOR
+                    local e = {bag = st.bag, slot = st.slot, id = st.id, count = st.count, link = st.link, unit = unit,
+                        total = total, list = kind == 'rule', trash = gray or false}
+                    e.key = stackKey(e)
+                    e.skipped = trash.skipped[e.key] or nil
+                    if unit == nil then plan.unloaded = plan.unloaded + 1; requestItem(st.id) end
+                    plan.list[#plan.list + 1] = e
                 end
+            elseif r == 'unknown' then
+                plan.unloaded = plan.unloaded + 1
+                requestItem(st.id)
             end
         end
     end
-    if not plan.full then plan.reason = 'notfull'
-    elseif not plan.best then plan.reason = plan.unloaded > 0 and 'loading' or 'none' end
+    table.sort(plan.list, cheaper)
+    local priced = 0
+    for _, e in ipairs(plan.list) do
+        if e.total ~= nil then
+            priced = priced + 1
+            if not e.skipped and not plan.best then plan.best = e end
+        end
+    end
+    if not plan.best then
+        plan.allSkipped = priced > 0
+        plan.reason = priced > 0 and 'skipped' or plan.unloaded > 0 and 'loading' or 'none'
+    end
     return plan
 end
 
@@ -871,61 +1023,85 @@ end
 local function closeTrash()
     trash.offer, trash.note = nil, nil
 end
+local function trashPending() return D.pending ~= nil and D.pending.run == trash.run end
 
--- Decide the offer again (events, settings, Offer now). manual = Offer now / /ngcd trash: lifts a
--- Cancel. Returns the trash plan (nil when the offer is off or bags are unreadable).
+-- Decide the offer again (events, settings, Offer now). manual = Offer now / /ngcd trash: a new
+-- manual session (skips forgotten, Cancel lifted). Returns the plan (nil: bags unreadable).
 function D.EvaluateTrash(scan, manual)
-    if not D.TrashOn() then
-        closeTrash(); trash.full, trash.suppressed = false, false
-        D.Notify('trash')
-        return nil
-    end
     scan = scan or D.Scan()
-    if D.pending and D.pending.run == trash.run then
-        if now() - D.pending.at >= D.CONFIRM_TIMEOUT then
-            D.CheckPending(scan, true)
-        else
-            D.CheckPending(scan)
-        end
+    if trashPending() then
+        D.CheckPending(scan, now() - D.pending.at >= D.CONFIRM_TIMEOUT)
     end
     local plan = D.TrashPlan(scan)
-    trash.plan = plan
-    if plan.reason == 'unreadable' then D.Notify('trash'); return nil end          -- keep everything as it is
-    if not plan.full then
-        closeTrash(); trash.full, trash.suppressed = false, false                  -- the next fill-up may offer again
+    trash.plan = plan                                                    -- the preview shows it, offer on or off
+    if plan.reason == 'unreadable' then D.Notify('trash'); return nil end
+    if not D.TrashOn() then
+        closeTrash(); trash.low, trash.suppressed, trash.session = false, false, nil
         D.Notify('trash')
         return plan
     end
-    trash.full = true
-    if manual then trash.suppressed = false end
-    if trash.suppressed then trash.offer = nil; D.Notify('trash'); return plan end
-    if D.pending and D.pending.run == trash.run then D.Notify('trash'); return plan end  -- the offer stays until the bags answer
+    local wasLow = trash.low
+    trash.low = plan.low
+    if not plan.low then trash.suppressed = false end                    -- above the threshold: the next drop may prompt
+    if manual then
+        trash.session, trash.skipped, trash.suppressed = {manual = true}, {}, false
+        plan = D.TrashPlan(scan); trash.plan = plan                      -- without the old skips
+    elseif plan.low and not wasLow and not trash.suppressed then
+        trash.session, trash.skipped = {manual = false}, {}              -- a new automatic session
+        plan = D.TrashPlan(scan); trash.plan = plan
+    elseif trash.session and not trash.session.manual and not plan.low then
+        trash.session = nil                                              -- the automatic session ends above the threshold
+    end
+    if not trash.session then closeTrash(); D.Notify('trash'); return plan end
+    if trashPending() then D.Notify('trash'); return plan end           -- the offer stays until the bags answer
     local old, note = trash.offer, trash.note
     trash.offer = plan.best
-    if not plan.best then trash.note = nil
-    elseif note == 'deleting' then trash.note = sameStack(old, plan.best) and 'failed' or nil   -- the bags answered (or not)
+    if not plan.best then
+        trash.note = nil
+        if old and plan.allSkipped then say('no more stacks to offer in this clean-up. Offer now starts again.') end
+    elseif note == 'deleting' then trash.note = sameStack(old, plan.best) and 'failed' or nil
     elseif note == 'failed' and sameStack(old, plan.best) then trash.note = 'failed'
+    elseif note == 'protected' and not sameStack(old, plan.best) then trash.note = 'protected'
     elseif old and not sameStack(old, plan.best) then trash.note = 'changed'
     elseif not old then trash.note = nil end
     D.Notify('trash')
     return plan
 end
 
--- Offer now / /ngcd trash. Returns ok, text (why there is no offer).
+-- Offer now / /ngcd trash (any number of free slots). Returns ok, text (why there is no offer).
 function D.OfferTrash()
-    if not D.TrashOn() then return false, 'The trash offer is turned off (NgcDestroyer page).' end
+    if not D.TrashOn() then return false, 'The clean-up offer is turned off (NgcDestroyer page).' end
     local plan = D.EvaluateTrash(nil, true)
     if not plan then return false, 'Bags unreadable now.' end
     if trash.offer then return true end
-    if plan.reason == 'notfull' then return false, ('Bags are not full (%d free slots).'):format(plan.scan.free) end
-    if plan.reason == 'loading' then return false, 'Loading item prices. The offer opens when they arrive.' end
+    trash.session = nil
+    if plan.reason == 'loading' then return false, 'Loading item prices. Click Offer now again in a moment.' end
     return false, D.TrashIncluded() and 'No listed or gray item can be deleted.' or 'No listed item can be deleted.'
 end
 
+-- Cancel: ends the session; automatic prompts wait until the free slots rose above the threshold.
 function D.CancelTrash()
-    if trash.full then trash.suppressed = true end
+    if trash.low then trash.suppressed = true end
+    trash.session = nil
     closeTrash()
     D.Notify('trash')
+end
+
+-- Next: skip the offered stack in this session only (nothing saved), show the next one.
+function D.SkipTrash()
+    local o = trash.offer
+    if not o or trashPending() then return false end
+    trash.skipped[o.key or stackKey(o)] = true
+    D.EvaluateTrash()
+    return true
+end
+
+-- Protect from the offer or the preview: Never destroy, then the offer is decided again.
+function D.ProtectStack(id)
+    local offered = trash.offer and trash.offer.id == id
+    local ok, res = D.Protect(id)
+    if ok and offered and trash.offer then trash.note = 'protected'; D.Notify('trash') end
+    return ok, res
 end
 
 function D.SetTrashOffer(on)
@@ -935,12 +1111,14 @@ function D.SetTrashOffer(on)
 end
 
 -- The Delete button's OnClick (a hardware event) and nothing else. Deletes the offered stack only
--- when the bags are still full and that slot still holds the same item and count, not locked, and
--- it is still the cheapest gray stack; otherwise the offer is refreshed and nothing is deleted.
+-- when the session is on (automatic: free slots still at or below the threshold), that slot still
+-- holds the same item and count, not locked, every rule still lets it go (Never destroy, list /
+-- gray, Keep, Maximum stack value) and it is still the cheapest; otherwise the offer is refreshed.
 -- Returns 'deleted' | 'changed' | 'busy' | 'cursor' | 'failed' | 'blocked' | 'none'.
 function D.DeleteTrash()
     local offer = trash.offer
-    if not offer or not D.TrashOn() then D.EvaluateTrash(); return 'none' end
+    if not offer or not D.TrashOn() or not trash.session then D.EvaluateTrash(); return 'none' end
+    if D.Selling() then trash.note = 'selling'; D.Notify('trash'); return 'busy' end
     local t = now()
     if lastAttempt and t - lastAttempt < D.INPUT_THROTTLE then return 'busy' end
     if D.pending then
@@ -948,12 +1126,12 @@ function D.DeleteTrash()
         D.CheckPending(D.Scan(), true)
         if D.pending then return 'busy' end
     end
-    if cursorBusy() then trash.note = 'cursor'; D.Notify('trash'); return 'cursor' end
+    if cursorBusy() then trash.note = 'cursor'; D.Notify('trash'); return 'cursor' end   -- never touch what you hold
     local scan = D.Scan()
     local plan = D.TrashPlan(scan)
     local info = slotInfo(offer.bag, offer.slot)
     local slotSame = info and info.itemID == offer.id and info.count == offer.count and not info.locked
-    if not (plan.full and slotSame and sameStack(plan.best, offer)) then
+    if not ((trash.session.manual or plan.low) and slotSame and sameStack(plan.best, offer)) then
         D.EvaluateTrash(scan)
         if trash.offer then trash.note = 'changed'; D.Notify('trash') end
         return 'changed'
@@ -969,10 +1147,10 @@ function D.DeleteTrash()
     trash.deleting, trash.blocked = true, false
     DeleteCursorItem()
     trash.deleting = false
-    if trash.blocked then                          -- ADDON_ACTION_FORBIDDEN: no retry, wait for the next fill-up
+    if trash.blocked then                          -- ADDON_ACTION_FORBIDDEN: no retry, wait for the next drop
         trash.blocked = false
         if GetCursorInfo() then ClearCursor() end
-        trash.suppressed = true
+        trash.suppressed, trash.session = true, nil
         closeTrash(); D.Notify('trash')
         return 'blocked'
     end
@@ -1029,8 +1207,7 @@ events:SetScript('OnEvent', function(_, event, a1, a2)
     elseif event == 'GET_ITEM_INFO_RECEIVED' then
         D.Notify('items')
         -- item info the trash offer waited for (a price is never guessed as 0)
-        if (D.trash.full and D.trash.plan and D.trash.plan.unloaded > 0 and not D.trash.offer)
-            or (D.plan and (D.plan.unknown or 0) > 0) then soon('items') end
+        if (D.trash.plan and D.trash.plan.unloaded > 0) or (D.plan and (D.plan.unknown or 0) > 0) then soon('items') end
     end
 end)
 D._events = events
