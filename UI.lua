@@ -662,8 +662,7 @@ function UI.Build(page)
         page.auto = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.auto:SetPoint('TOPLEFT', 62, y)
     end
     page.auto:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetAuto(self:GetChecked()); UI.Paint() end)
-    hover(page.auto, 'Auto', {'When free slots drop below the target, shows a Delete next button.',
-        'The game deletes only on a click: one stack per click.', 'This character only.'})
+    hover(page.auto, 'Auto', {'Below the target: a Delete next button, one stack per click.', 'This character only.'})
     local slotsLabel = label(page, 'Free slots', 130, y - 4, 80, 13)
     page.slots = edit(page, 206, y, 44, true)
     try(page.slots, 'SetMaxLetters', 2)

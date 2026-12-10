@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.2 (2026-12-10)
+- Shorter Auto tooltip (two lines). Other tooltips were already short.
+
 ## 1.5.1 (2026-12-10)
 - **Reagent Bag counts** (replaces the earlier ordinary-bags-only rule): free slots = backpack +
   ordinary bags + Reagent Bag, one sum (D.Scan) for Free slots / Clean up / Auto, **Prompt when free
