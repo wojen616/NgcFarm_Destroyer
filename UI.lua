@@ -226,7 +226,7 @@ local function newRow(list, i)
         local rule, plan = r.rule, D.plan
         if not (rule and plan) then return nil end
         if plan.rule and plan.rule.id == rule.id then return 'Next to delete', {'Smallest stack Keep allows goes first.'} end
-        if (plan.eligible[rule.id] or 0) == 0 then return 'Nothing to delete', {'Keep, or no stack in ordinary bags.'} end
+        if (plan.eligible[rule.id] or 0) == 0 then return 'Nothing to delete', {'Keep, or no stack in your bags (ordinary + Reagent Bag).'} end
         return 'Waiting its turn', {'Items above it go first.'}
     end)
     try(r.name, 'SetWordWrap', false); try(r.name, 'SetHeight', 15)
@@ -322,7 +322,7 @@ local STATUS_TIPS = {
     waiting = 'Click Delete next: the game deletes one stack per click.',
     cleaning = 'Waiting for the bags to confirm the delete.',
     target = 'Free slots reached the target.',
-    none = 'No listed (or gray, if included) item in your ordinary bags.',
+    none = 'No listed (or gray, if included) item in your bags.',
     keep = 'Keep stops every listed stack. No stacks are split.',
     locked = 'The next stack is locked. Waits until it is free.',
     cursor = 'You hold something on the cursor. Waits until it is empty.',
@@ -450,11 +450,24 @@ function UI.Paint()
 end
 UI.Refresh = function() D.Evaluate('show'); UI.Paint(); if UI.UpdatePrompt then UI.UpdatePrompt() end end
 
+-- Free slots split for tooltips: the sum, then ordinary / Reagent Bag (one place for every view).
+function D.BagLines(s)
+    local lines = {('Free bag slots: %d of %d.'):format(s.free, s.slots)}
+    if s.regular then lines[#lines + 1] = ('  Ordinary bags: %d of %d.'):format(s.regular.free, s.regular.slots) end
+    if s.reagent and s.reagent.equipped then
+        lines[#lines + 1] = ('  Reagent Bag: %d of %d.'):format(s.reagent.free, s.reagent.slots)
+    else
+        lines[#lines + 1] = '  Reagent Bag: none.'
+    end
+    return lines
+end
+
 local function freeTip()
     local plan = D.plan
     if not plan then return 'Free slots', {} end
     local s = plan.scan
-    local lines = {('Ordinary bags: %d of %d free.'):format(s.free, s.slots), ('Target: %d.'):format(plan.target)}
+    local lines = D.BagLines(s)
+    lines[#lines + 1] = ('Target: %d.'):format(plan.target)
     for _, pool in ipairs(s.special) do
         lines[#lines + 1] = ('%s: %d of %d free (not counted).'):format(D.PoolName(pool), pool.free, pool.slots)
     end
@@ -663,7 +676,7 @@ function UI.Build(page)
     page.slots:SetScript('OnEnterPressed', function(self) commitSlots(self); try(self, 'ClearFocus') end)
     page.slots:SetScript('OnEditFocusLost', commitSlots)
     page.slots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.FreeSlots())); try(self, 'ClearFocus') end)
-    hover(page.slots, 'Free slots', {'Free slots to keep in your ordinary bags.', 'Profession, soul and reagent bags do not count.'})
+    hover(page.slots, 'Free slots', {'Free slots to keep in your bags: backpack, ordinary bags and Reagent Bag.', 'Profession and soul bags do not count. Never the bank.'})
     label(page, 'Order', 290, y - 4, 50, 13)
     page.orderButtons = {}
     local ox = 340
@@ -770,7 +783,7 @@ function UI.Build(page)
     label(page, 'Offer to delete cheapest trash when bags are full', 22, ty - 4, 340, 13)
     page.trash = toggle(366, ty)
     page.trash:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetTrashOffer(self:GetChecked()); UI.Paint() end)
-    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your ordinary bags reach the free-slot threshold, a window offers',
+    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your free bag slots (ordinary + Reagent Bag) reach the threshold, a window offers',
         'the stack with the lowest vendor value (price x pieces): listed items, and gray items when included.',
         'Deletes only when you click Delete. Cancel: no new offer until free slots rise above the threshold.'})
     label(page, 'Prompt when free bag slots are at or below', 420, ty - 4, 280, 13)
@@ -786,7 +799,7 @@ function UI.Build(page)
     page.promptSlots:SetScript('OnEditFocusLost', commitPrompt)
     page.promptSlots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.PromptSlots())); try(self, 'ClearFocus') end)
     hover(page.promptSlots, 'Prompt when free bag slots are at or below', {'0 = when your bags are full. 2 = already at 2 free slots.',
-        'Ordinary bags only: profession, soul and reagent bags do not count.'})
+        'Counts backpack + ordinary bags + Reagent Bag. Profession and soul bags do not.'})
     page.trashNow = button(page, 'Offer now', 750, ty, 100, function()
         local ok, why = D.OfferTrash()
         if not ok and why then addMessage(why, false); D.Say(why) end

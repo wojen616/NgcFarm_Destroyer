@@ -1452,6 +1452,128 @@ test('auto-sell: no item data = not gray, no price = not sold', function()
     ok(chatHas('price not loaded yet'), chat[#chat])
 end)
 
+
+-- 1.5.1: the Reagent Bag counts (backpack + ordinary bags + Reagent Bag), its stacks qualify;
+-- bag ids from Enum.BagIndex; never the bank. Each test sets Enum and clears it at the end.
+local function withReagent(id, fn)
+    Enum = {BagIndex = {Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = id,
+        CharacterBankTab_1 = id + 1, Keyring = -1}}
+    NUM_REAGENTBAG_SLOTS = 1
+    local okRun, err = pcall(fn)
+    Enum, NUM_REAGENTBAG_SLOTS = nil, 0
+    if not okRun then error(err, 0) end
+end
+
+test('reagent: full ordinary bags + 3 free in the Reagent Bag = 3 free; threshold 0 opens no offer', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
+            [5] = {slots = 4, items = {{id = 765, n = 2}}},
+            [6] = {slots = 10, items = {}}})                   -- a bank tab: never counted
+        eq(D.PromptSlots(), 0)
+        local plan = D.Evaluate('test')
+        eq(plan.free, 3, 'sum'); eq(plan.scan.slots, 6)
+        eq(plan.scan.regular.free, 0); eq(plan.scan.reagent.free, 3); eq(plan.scan.reagent.equipped, true)
+        eq(D.trash.plan.low, false, 'not low at threshold 0')
+        eq(offerAt(), 'none'); ok(not offerShown())
+        eq(plan.need, false, 'target 1 reached by the Reagent Bag')
+        D.SetPromptSlots(3); D.Evaluate('settings')
+        eq(D.trash.plan.low, true, 'threshold 3: 3 free is at the threshold')
+        eq(offerAt(), '0:1=9001x3')
+        local lines = table.concat(D.BagLines(plan.scan), '|')
+        ok(lines:find('Free bag slots: 3 of 6', 1, true) and lines:find('Ordinary bags: 0 of 2', 1, true)
+            and lines:find('Reagent Bag: 3 of 4', 1, true), lines)
+    end)
+end)
+
+test('reagent: free ordinary slots + full Reagent Bag; its stacks are candidates with Keep and protection', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 4, items = {{id = 2589, n = 1}, {id = 4306, n = 1}}},
+            [5] = {slots = 3, items = {{id = 9003, n = 1}, {id = 765, n = 4}, {id = 2447, n = 2}}}})
+        local plan = D.Evaluate('test')
+        eq(plan.free, 2); eq(plan.scan.reagent.free, 0)
+        D.SetPromptSlots(2); D.Evaluate('settings')
+        eq(offerAt(), '5:1=9003x1', 'the gray in the Reagent Bag is the cheapest (2c)')
+        D.Protect(9003); D.Evaluate('rules')
+        ok(offerAt() ~= '5:1=9003x1', 'protected: never offered')
+        for _, e in ipairs(D.trash.plan.list) do ok(e.id ~= 9003, 'protected not listed') end
+        -- listed item in the Reagent Bag: Keep 4 stops the stack of 4, Keep 2 lets it go
+        rule(765, 4); D.Evaluate('rules')
+        eq(D.trash.plan.kept, true, 'Keep blocks the reagent stack')
+        D.SetKeep(765, 0); D.SetFreeSlots(4)
+        D.CleanUp(); confirm()
+        eq(deletedIDs(), '765x4', 'Clean up takes it from the Reagent Bag')
+    end)
+end)
+
+test('reagent: all bags full -> 0 free, the offer opens; reagent stacks compete for cheapest', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 9001, n = 10}, {id = 2589, n = 1}}},
+            [5] = {slots = 1, items = {{id = 9004, n = 3}}}})
+        local plan = D.Evaluate('test')
+        eq(plan.free, 0); eq(D.trash.plan.low, true)
+        eq(offerAt(), '5:1=9004x3', 'Dull Shard 1c x3 in the Reagent Bag')
+        ok(offerShown())
+    end)
+end)
+
+test('reagent: no Reagent Bag (none equipped / not in Enum.BagIndex) = ordinary bags only', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}}})
+        local plan = D.Evaluate('test')
+        eq(plan.free, 0); eq(plan.scan.reagent.equipped, false)
+        ok(table.concat(D.BagLines(plan.scan), '|'):find('Reagent Bag: none', 1, true))
+        eq(offerAt(), '0:1=9001x3')
+    end)
+    reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
+        [5] = {slots = 4, items = {}}})                        -- no Enum.BagIndex.ReagentBag: bag 5 is not read
+    eq(D.Evaluate('test').free, 0, 'no ReagentBag in the client: nothing guessed')
+end)
+
+test('reagent: the id comes from Enum.BagIndex, not a fixed number', function()
+    withReagent(9, function()
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [9] = {slots = 2, items = {}}, [5] = {slots = 8, items = {}}})
+        eq(D.Evaluate('test').free, 2)
+    end)
+end)
+
+test('reagent: put on, swapped, taken off -> the counter follows (BAG_CONTAINER_UPDATE)', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}}})
+        eq(D.plan.free, 0)
+        bags[5] = {slots = 4, family = 0, items = {}}; fire('BAG_CONTAINER_UPDATE')
+        eq(D.plan.free, 4, 'put on')
+        bags[5] = {slots = 6, family = 0, items = {{id = 765, n = 1}}}; fire('BAG_CONTAINER_UPDATE')
+        eq(D.plan.free, 5, 'swapped for a bigger one')
+        bags[5].items[2] = {id = 765, n = 1}; fire('BAG_UPDATE_DELAYED')
+        eq(D.plan.free, 4, 'content changed')
+        bags[5] = {slots = 0, family = 0, items = {}}; fire('BAG_CONTAINER_UPDATE')
+        eq(D.plan.free, 0, 'taken off')
+        eq(D.trash.plan.low, true)
+    end)
+end)
+
+test('reagent: profession bags still do not count; a reagent family on the Reagent Bag is ignored', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [1] = {slots = 4, family = 0x20, items = {}},
+            [5] = {slots = 2, family = 0x400, items = {}}})
+        local plan = D.Evaluate('test')
+        eq(plan.free, 2, 'herb bag no, Reagent Bag yes'); eq(#plan.scan.special, 1)
+    end)
+end)
+
+test('reagent: a Keep split goes to an ordinary slot; the Reagent Bag only for its own stacks', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 5}}}, [5] = {slots = 2, items = {{id = 765, n = 5}}}})
+        local scan = D.Scan()
+        eq(D.SplitSlot(scan, {bag = 0, slot = 1}), nil, 'ordinary stack: no ordinary slot free')
+        local e = D.SplitSlot(scan, {bag = 5, slot = 1})
+        ok(e and e.bag == 5 and e.slot == 2, 'reagent stack: free reagent slot')
+        reset({[0] = {slots = 2, items = {{id = 2589, n = 5}}}, [5] = {slots = 2, items = {{id = 765, n = 5}}}})
+        e = D.SplitSlot(D.Scan(), {bag = 5, slot = 1})
+        ok(e and e.bag == 0 and e.slot == 2, 'ordinary slot first')
+    end)
+end)
+
 local passed, failed = 0, {}
 for _, t in ipairs(tests) do
     local okRun, err = pcall(t[2])

@@ -6,7 +6,7 @@ local _, ns = ...
 --  * one sale at a time (UseContainerItem on the stack), each counted only when the bags show the
 --    stack gone; the next sale follows a short pause. Right before each sale the slot is read again
 --    (same item and count, not locked) and the rules are applied again from a fresh scan.
---  * Keep inside a stack: the surplus is split off (SplitContainerItem) into a free ordinary slot
+--  * Keep inside a stack: the surplus is split off (SplitContainerItem) into a free slot (D.SplitSlot)
 --    and that new stack is sold; with no free slot the stack is skipped with a reason.
 --  * never while a delete waits for the bags, never while you hold something on the cursor, and
 --    nothing is destroyed while selling runs (D.Selling). Items that did not sell stay in your bags.
@@ -18,7 +18,7 @@ D.SELL_TIMEOUT = 2         -- seconds to wait for the bags to show a sale (or a 
 D.SELL_MAX_FAILS = 3       -- failed sales in a row before selling stops
 D.merchantOpen = false
 D.SELL_REASONS = {
-    nosplit = 'Keep needs a split and no ordinary bag slot is free',
+    nosplit = 'Keep needs a split and no fitting bag slot is free',
     splitfail = 'the split did not work',
     noprice = 'price not loaded yet',
     novalue = 'vendors do not buy it',
@@ -142,7 +142,7 @@ function step()
     local info = D.SlotInfo(e.bag, e.slot)
     if not (info and info.itemID == e.id and info.count == e.count and not info.locked) then return schedule() end
     if e.split then
-        local free = scan.empty[1]
+        local free = D.SplitSlot(scan, e)
         if not free then s.skip[e.key] = true; note(s, 'nosplit'); return schedule(0) end
         split(e.bag, e.slot, e.split)
         local kind, id = GetCursorInfo()

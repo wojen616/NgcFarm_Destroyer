@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.1 (2026-12-10)
+- **Reagent Bag counts** (replaces the earlier ordinary-bags-only rule): free slots = backpack +
+  ordinary bags + Reagent Bag, one sum (D.Scan) for Free slots / Clean up / Auto, **Prompt when free
+  bag slots are at or below**, the offer, the Delete next prompt and the page. Example: ordinary
+  bags full + 3 free in the Reagent Bag = 3 free; at threshold 0 no offer opens.
+- Stacks in the Reagent Bag are candidates for deleting, the offer and selling, with every rule
+  (Never destroy, your list, gray items, Keep, Maximum stack value).
+- Bag ids from the client: `Enum.BagIndex.ReagentBag` (+ `NumReagentBagSlots`), backpack/bags from
+  `Enum.BagIndex` / `NumBagSlots`; the old loop read `NUM_BAG_SLOTS + i` and treated the Reagent
+  Bag as a special bag. Never the bank. Profession and soul bags still do not count.
+- The counter follows bag changes, a bag put on, swapped or taken off (`BAG_CONTAINER_UPDATE`).
+- Free slots tooltip: sum, then Ordinary bags / Reagent Bag (or *none*).
+- Keep split when selling: an ordinary slot first, a Reagent Bag slot only for a stack from it.
+
 ## 1.5.0 (2026-12-07)
 Stage 1 (protection, Next, preview):
 - **Never destroy** list (item IDs): wins over your list and over gray items for deleting, the
@@ -15,7 +29,7 @@ Stage 2 (value limit, threshold):
 - **Maximum stack value** (switch off by default + a money box): stacks worth more (vendor price ×
   pieces) are never offered or deleted (Clean up, Auto, Clean bags now, offer); a stack without a
   known price is not deleted while the limit is on. Selling ignores it.
-- **Prompt when free bag slots are at or below** (default 0 = full bags): ordinary bags only.
+- **Prompt when free bag slots are at or below** (default 0 = full bags): ordinary bags only (1.5.1: + Reagent Bag).
   Cancel waits until the free slots rose above it and dropped again; Offer now works at any time.
 Stage 3 (Keep, selling, history):
 - Keep: only whole stacks that leave Keep pieces are deleted (unchanged), also for a gray item on
