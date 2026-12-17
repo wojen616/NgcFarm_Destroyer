@@ -65,8 +65,19 @@ names[9001], names[9002], names[9003], names[9004] = 'Torn Pelt', 'Cracked Fang'
 vendor[9001], vendor[9002], vendor[9003], vendor[9004] = 5, 30, 2, 1
 local quality = {[9001] = 0, [9002] = 0, [9003] = 0, [9004] = 0}
 local unloaded = {}
+-- 1.6.0: bag items put on (class Container = 1, subclass = Enum.ItemContainerSubclass); the names
+-- are on purpose misleading: only the type may decide
+local bagTypes = {[50001] = 11, [50002] = 1, [50003] = 7, [50004] = 2, [50005] = 0}
+names[50001], names[50002], names[50003], names[50004], names[50005] = 'Big Pouch', 'Felcloth Bag', 'Kodo Satchel', 'Herb Sack', 'Reagent Bag'
+local bagInfoKnown = true
 C_Item = {
-    GetItemInfoInstant = function(id) return names[id] and id or nil end,
+    GetItemInfoInstant = function(id)
+        if bagTypes[id] then
+            if not bagInfoKnown then return nil end
+            return id, 'Container', 'Bag', 'INVTYPE_BAG', 'icon' .. id, 1, bagTypes[id]
+        end
+        return names[id] and id or nil
+    end,
     GetItemInfo = function(id)
         if names[id] and not unloaded[id] then
             local q = quality[id] or 1
@@ -85,12 +96,18 @@ local bags
 local function setBags(t)
     bags = {}
     for bag = 0, 4 do bags[bag] = {slots = 0, family = 0, items = {}} end
-    for bag, b in pairs(t) do bags[bag] = {slots = b.slots, family = b.family or 0, items = b.items or {}} end
+    for bag, b in pairs(t) do bags[bag] = {slots = b.slots, family = b.family or 0, items = b.items or {}, item = b.item} end
+end
+-- the bag item put on in a container slot (inventory slot = 100 + container id in the mock)
+function GetInventoryItemID(unit, inv)
+    local b = unit == 'player' and bags[inv - 100]
+    return b and b.slots > 0 and b.item or nil
 end
 local cursor, deleted, server, deleteBlocked, others = nil, {}, {}, false, nil
 local deleteHook
 local secret = false
 C_Container = {
+    ContainerIDToInventoryID = function(bag) return bag + 100 end,
     GetContainerNumSlots = function(bag) return bags[bag] and bags[bag].slots or 0 end,
     GetContainerNumFreeSlots = function(bag)
         local b = bags[bag]
@@ -607,7 +624,7 @@ test('saved data: rules, order, target and Auto only; no run state', function()
     local keys = {}
     for k in pairs(db) do keys[#keys + 1] = k end
     table.sort(keys)
-    eq(table.concat(keys, ','), 'autoSell,chars,freeSlots,history,includeTrash,maxValue,maxValueOn,order,promptSlots,protected,report,rules,trashOffer')
+    eq(table.concat(keys, ','), 'autoSell,chars,freeSlots,history,includeTrash,maxValue,maxValueOn,order,promptSlots,protected,report,rules,specialBag,trashOffer')
     eq(db.chars['Farmer-Forever'].auto, true)
     for _, r in ipairs(db.rules) do
         local rk = {}
@@ -1467,12 +1484,12 @@ end
 test('reagent: full ordinary bags + 3 free in the Reagent Bag = 3 free; threshold 0 opens no offer', function()
     withReagent(5, function()
         reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
-            [5] = {slots = 4, items = {{id = 765, n = 2}}},
+            [5] = {slots = 4, item = 50001, items = {{id = 765, n = 2}}},
             [6] = {slots = 10, items = {}}})                   -- a bank tab: never counted
         eq(D.PromptSlots(), 0)
         local plan = D.Evaluate('test')
         eq(plan.free, 3, 'sum'); eq(plan.scan.slots, 6)
-        eq(plan.scan.regular.free, 0); eq(plan.scan.reagent.free, 3); eq(plan.scan.reagent.equipped, true)
+        eq(plan.scan.regular.free, 0); eq(plan.scan.spec.free, 3); eq(plan.scan.spec.equipped, true)
         eq(D.trash.plan.low, false, 'not low at threshold 0')
         eq(offerAt(), 'none'); ok(not offerShown())
         eq(plan.need, false, 'target 1 reached by the Reagent Bag')
@@ -1490,7 +1507,7 @@ test('reagent: free ordinary slots + full Reagent Bag; its stacks are candidates
         reset({[0] = {slots = 4, items = {{id = 2589, n = 1}, {id = 4306, n = 1}}},
             [5] = {slots = 3, items = {{id = 9003, n = 1}, {id = 765, n = 4}, {id = 2447, n = 2}}}})
         local plan = D.Evaluate('test')
-        eq(plan.free, 2); eq(plan.scan.reagent.free, 0)
+        eq(plan.free, 2); eq(plan.scan.spec.free, 0)
         D.SetPromptSlots(2); D.Evaluate('settings')
         eq(offerAt(), '5:1=9003x1', 'the gray in the Reagent Bag is the cheapest (2c)')
         D.Protect(9003); D.Evaluate('rules')
@@ -1520,8 +1537,8 @@ test('reagent: no Reagent Bag (none equipped / not in Enum.BagIndex) = ordinary 
     withReagent(5, function()
         reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}}})
         local plan = D.Evaluate('test')
-        eq(plan.free, 0); eq(plan.scan.reagent.equipped, false)
-        ok(table.concat(D.BagLines(plan.scan), '|'):find('Reagent Bag: none', 1, true))
+        eq(plan.free, 0); eq(plan.scan.spec.equipped, false)
+        ok(table.concat(D.BagLines(plan.scan), '|'):find('Specialty bag: none', 1, true))
         eq(offerAt(), '0:1=9001x3')
     end)
     reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
@@ -1552,7 +1569,7 @@ test('reagent: put on, swapped, taken off -> the counter follows (BAG_CONTAINER_
     end)
 end)
 
-test('reagent: profession bags still do not count; a reagent family on the Reagent Bag is ignored', function()
+test('reagent: profession bags still do not count; a bag of unknown type in the Reagent Bag slot counts', function()
     withReagent(5, function()
         reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [1] = {slots = 4, family = 0x20, items = {}},
             [5] = {slots = 2, family = 0x400, items = {}}})
@@ -1571,6 +1588,140 @@ test('reagent: a Keep split goes to an ordinary slot; the Reagent Bag only for i
         reset({[0] = {slots = 2, items = {{id = 2589, n = 5}}}, [5] = {slots = 2, items = {{id = 765, n = 5}}}})
         e = D.SplitSlot(D.Scan(), {bag = 5, slot = 1})
         ok(e and e.bag == 0 and e.slot == 2, 'ordinary slot first')
+    end)
+end)
+
+-- 1.6.0: Include specialty bag (one switch for the Reagent, Soul and Leatherworking Bag)
+local function free(plan) return plan.free end
+local function lines(scan) return table.concat(D.BagLines(scan), '|') end
+
+test('specialty: on when nothing is saved (as 1.5.x), a saved choice stays', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 2589, n = 1}}}, [5] = {slots = 4, item = 50001, items = {}}})
+        eq(D.SpecialOn(), true); eq(saved.destroyer.specialBag, true); eq(free(D.plan), 5)
+        D.SetSpecialBag(false)
+        eq(saved.destroyer.specialBag, false)
+        D._db = nil                                         -- a new login reads the saved data again
+        eq(D.SpecialOn(), false, 'saved false kept'); eq(saved.destroyer.specialBag, false)
+        saved.destroyer.specialBag = nil; D._db = nil
+        eq(D.SpecialOn(), true, 'nothing saved: on')
+    end)
+end)
+
+test('specialty: Reagent Bag on/off changes Free slots, the target and the threshold at once', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 3, items = {{id = 2589, n = 1}, {id = 4306, n = 1}}},
+            [5] = {slots = 4, item = 50001, items = {{id = 765, n = 2}}},
+            [6] = {slots = 10, items = {}}})                   -- a bank tab: never counted
+        D.SetFreeSlots(3); D.SetPromptSlots(1)
+        eq(free(D.plan), 4); eq(D.plan.need, false); eq(D.trash.plan.low, false)
+        eq(D.plan.scan.spec.kind, 'reagent'); eq(D.plan.scan.slots, 7)
+        D.SetSpecialBag(false)                             -- no bag event needed
+        eq(free(D.plan), 1, 'ordinary only'); eq(D.plan.scan.slots, 3)
+        eq(D.plan.need, true, 'below target 3'); eq(D.trash.plan.low, true, 'at threshold 1')
+        ok(lines(D.plan.scan):find('Reagent Bag: 3 of 4 (not counted)', 1, true), lines(D.plan.scan))
+        D.SetSpecialBag(true)
+        eq(free(D.plan), 4); eq(D.plan.need, false); eq(D.trash.plan.low, false)
+    end)
+end)
+
+test('specialty: Soul Bag and Leatherworking Bag by type, in the Reagent Bag slot or a bag slot', function()
+    withReagent(5, function()
+        for _, c in ipairs({{50002, 'soul', 'Soul Bag'}, {50003, 'leatherworking', 'Leatherworking Bag'}}) do
+            -- in the Reagent Bag slot (family reported 0: the type decides)
+            reset({[0] = {slots = 2, items = {{id = 2589, n = 1}}}, [5] = {slots = 6, item = c[1], items = {{id = 765, n = 1}}}})
+            eq(D.plan.scan.spec.kind, c[2]); eq(free(D.plan), 6)
+            ok(lines(D.plan.scan):find(c[3] .. ': 5 of 6.', 1, true), lines(D.plan.scan))
+            D.SetSpecialBag(false); eq(free(D.plan), 1, c[2] .. ' off')
+            -- in an ordinary bag slot with its family (as Classic clients report it)
+            reset({[0] = {slots = 2, items = {{id = 2589, n = 1}}},
+                [2] = {slots = 4, item = c[1], family = c[2] == 'soul' and 0x4 or 0x8, items = {{id = 9001, n = 1}}}})
+            eq(D.plan.scan.spec.kind, c[2]); eq(free(D.plan), 4); eq(#D.plan.scan.special, 0, 'no longer a not-counted pool')
+            D.SetSpecialBag(false); eq(free(D.plan), 1)
+            -- candidates unchanged: stacks in a bag slot with a family are still not taken
+            D.SetSpecialBag(true); D.SetPromptSlots(5); D.Evaluate('settings')
+            for _, e in ipairs(D.trash.plan.list) do ok(e.bag ~= 2, 'soul / leatherworking stack not offered') end
+        end
+    end)
+end)
+
+test('specialty: item info not loaded -> the bag family decides; name and slot number never do', function()
+    withReagent(5, function()
+        bagInfoKnown = false
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [1] = {slots = 4, family = 0x4, items = {}}})
+        eq(D.plan.scan.spec.kind, 'soul'); eq(free(D.plan), 4)
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [1] = {slots = 4, family = 0x8, items = {}}})
+        eq(D.plan.scan.spec.kind, 'leatherworking')
+        bagInfoKnown = true
+        -- an ordinary bag named "Reagent Bag" stays ordinary; a Reagent Bag named "Big Pouch" is one
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [1] = {slots = 4, item = 50005, items = {}},
+            [5] = {slots = 3, item = 50001, items = {}}})
+        eq(D.plan.scan.regular.slots, 5); eq(D.plan.scan.spec.slots, 3); eq(D.plan.scan.spec.kind, 'reagent')
+        -- Enum.ItemContainerSubclass is read when the client has it
+        Enum.ItemContainerSubclass = {Bag = 0, Soul = 21, Leatherworking = 27, Reagent = 31}
+        bagTypes[50006] = 21
+        reset({[0] = {slots = 1, items = {{id = 2589, n = 1}}}, [5] = {slots = 3, item = 50006, items = {}}})
+        eq(D.plan.scan.spec.kind, 'soul')
+        bagTypes[50006] = nil
+    end)
+    bagInfoKnown = true
+end)
+
+test('specialty: no specialty bag -> the switch changes nothing; other profession bags never count', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 3, items = {{id = 2589, n = 1}}}, [1] = {slots = 4, item = 50004, family = 0x20, items = {}}})
+        eq(free(D.plan), 2); eq(D.plan.scan.spec.equipped, false); eq(#D.plan.scan.special, 1)
+        ok(lines(D.plan.scan):find('Specialty bag: none', 1, true))
+        D.SetSpecialBag(false)
+        eq(free(D.plan), 2, 'same'); eq(#D.plan.scan.special, 1)
+    end)
+end)
+
+test('specialty: loot that does not fit -> the counter is split and the tooltip says what it takes', function()
+    withReagent(5, function()
+        -- ordinary bags full: 3 free in the Reagent Bag do not take Linen Cloth or a gray item
+        reset({[0] = {slots = 2, items = {{id = 9001, n = 3}, {id = 2589, n = 1}}},
+            [5] = {slots = 4, item = 50001, items = {{id = 765, n = 2}}}})
+        eq(free(D.plan), 3)
+        eq(D.FreeText(D.plan), 'Free slots: |cff8bd5ab3|r |cff8f8f94(0+3)|r / 1')
+        ok(lines(D.plan.scan):find('Its slots take only crafting reagents: other loot needs an ordinary slot.', 1, true), lines(D.plan.scan))
+        D.SetSpecialBag(false)
+        eq(D.FreeText(D.plan), 'Free slots: |cffff6b6b0|r / 1', 'off: ordinary only, no split')
+        -- a split for selling never puts an ordinary item into the Reagent Bag
+        eq(D.SplitSlot(D.plan.scan, {bag = 0, slot = 2}), nil)
+        local e = D.SplitSlot(D.plan.scan, {bag = 5, slot = 1})
+        ok(e and e.bag == 5, 'a reagent stack may split inside the Reagent Bag')
+    end)
+end)
+
+test('specialty: off -> a run to the target leaves the specialty bag alone; Clean bags now and Candidates unchanged', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 2589, n = 1}, {id = 4306, n = 1}}},
+            [5] = {slots = 2, item = 50001, items = {{id = 765, n = 2}, {id = 2447, n = 1}}}})
+        rule(765); rule(2589); D.SetFreeSlots(1)
+        D.SetSpecialBag(false)
+        eq(D.plan.next.id, 2589, 'Silverleaf in the Reagent Bag cannot raise Free slots')
+        local ids = {}
+        for _, c in ipairs((D.CandidateOrder(D.plan.scan))) do ids[#ids + 1] = c.rule.id end
+        eq(table.concat(ids, ','), '765,2589', 'Candidates: the list as before')
+        D.CleanUp(); confirm()
+        eq(deletedIDs(), '2589x1'); eq(D.status, 'target')
+        D.CleanAll(); confirm(); advance(.31); D.DeleteNext(); confirm()
+        eq(deletedIDs(), '2589x1,765x2', 'Clean bags now still takes it')
+    end)
+end)
+
+test('specialty: page switch saves, repaints the counter and the threshold at once', function()
+    withReagent(5, function()
+        reset({[0] = {slots = 2, items = {{id = 2589, n = 1}}}, [5] = {slots = 4, item = 50003, items = {}}})
+        local page = CreateFrame('Frame')
+        registered.Build(page, NgcFarmAPI)
+        registered.OnShow(page)
+        eq(page.special.checked, true)
+        ok(page.free.text:find('(1+4)', 1, true), page.free.text)
+        page.special:SetChecked(false); page.special.scripts.OnClick(page.special)
+        eq(saved.destroyer.specialBag, false); eq(D.plan.free, 1)
+        ok(not page.free.text:find('+', 1, true) and page.free.text:find('|r / 1', 1, true), page.free.text)
     end)
 end)
 

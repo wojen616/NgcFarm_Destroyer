@@ -13,17 +13,20 @@ local addonName, ns = ...
 --    and only from the click handler itself. No global key or world-click hooks, no timers, no
 --    simulated input: a run that waits shows the button to click instead.
 --  * a delete counts only once the bags show the stack gone (BAG_UPDATE_DELAYED)
---  * free slots (1.5.1) = backpack + ordinary bags + Reagent Bag, one sum (D.Scan: scan.free) for
---    the target, the offer threshold and every view; stacks in the Reagent Bag qualify like those in
---    ordinary bags. Profession bags, quivers and soul bags still do not count (their slots take
---    only some items) and their stacks are not taken; Keep counts all carried bags. Never the bank.
+--  * free slots = backpack + ordinary bags (+ the specialty bag while "Include specialty bag" is on,
+--    1.6.0), one sum (D.Scan: scan.free) for the target, the offer threshold and every view.
+--    Specialty bag = the one equipped Reagent Bag, Soul Bag or Leatherworking Bag, known by its type
+--    (item class Container + subclass, or the bag family), never by name or slot number. Its slots
+--    take only matching items, so the views show it apart. Stacks in the Reagent Bag slot qualify
+--    like those in ordinary bags (unchanged); other profession bags and quivers never count and
+--    their stacks are not taken; Keep counts all carried bags. Never the bank.
 --  * trash offer (1.4.0): when the bags are full, a window offers to delete the gray
 --    (poor quality) stack with the lowest vendor value (price per piece x pieces). Nothing goes
 --    without a click on its Delete button; Cancel waits for the next time the bags fill up.
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.5.2'}
+local D = {VERSION = '1.6.0'}
 ns.D = D
 _G.NgcDestroyer = D
 
@@ -108,6 +111,7 @@ local function clean(m)
     m.report = m.report ~= false                    -- Report deleted items: on unless turned off
     m.trashOffer = m.trashOffer ~= false            -- trash offer: true only when nothing is saved; a saved false stays
     m.includeTrash = m.includeTrash ~= false        -- Include all gray items: the same rule
+    m.specialBag = m.specialBag ~= false            -- Include specialty bag (1.6.0): on when nothing is saved (as 1.5.x); a saved false stays
     local prot, pseen = {}, {}
     for _, v in ipairs(type(m.protected) == 'table' and m.protected or {}) do
         local id = tonumber(v)
@@ -160,6 +164,7 @@ function D.AutoOn() return D.CharDB().auto == true end
 function D.ReportOn() return D.ModuleDB().report ~= false end
 function D.TrashOn() return D.ModuleDB().trashOffer ~= false end
 function D.TrashIncluded() return D.ModuleDB().includeTrash ~= false end
+function D.SpecialOn() return D.ModuleDB().specialBag ~= false end
 function D.Protected() return D.ModuleDB().protected end
 function D.LimitOn() return D.ModuleDB().maxValueOn == true end
 function D.MaxValue() return D.ModuleDB().maxValue end
@@ -252,6 +257,11 @@ function D.SetIncludeTrash(on)
     D.ModuleDB().includeTrash = on and true or false
     D.Changed('settings')
 end
+-- Include specialty bag: only what counts as free space (counter, target, offer threshold).
+function D.SetSpecialBag(on)
+    D.ModuleDB().specialBag = on and true or false
+    D.Changed('settings')
+end
 -- Only the rule: the item stays in your bags.
 function D.RemoveRule(id)
     local i = D.FindRule(id)
@@ -307,11 +317,21 @@ function D.SetAuto(on)
 end
 
 ---------------------------------------------------------------------------------------------
--- Bags: backpack, the bag slots and the Reagent Bag. Never the bank, the keyring or other storage.
+-- Bags: backpack, the bag slots and the Reagent Bag slot. Never the bank, the keyring or other storage.
 -- 1.5.1: bag ids come from the client (Enum.BagIndex, Constants.InventoryConstants), not fixed
--- numbers; no ReagentBag in Enum.BagIndex = no Reagent Bag. The Reagent Bag counts as ordinary
--- space (whatever family it reports); profession / soul bags among the bag slots stay special.
+-- numbers; no ReagentBag in Enum.BagIndex = no Reagent Bag slot.
+-- 1.6.0: the specialty bag (Reagent / Soul / Leatherworking Bag, one at a time) is known by the
+-- type of the bag item put on (C_Container.ContainerIDToInventoryID -> GetInventoryItemID ->
+-- GetItemInfoInstant: class Container, subclass Enum.ItemContainerSubclass Reagent / Soul /
+-- Leatherworking), else by its bag family (GetContainerNumFreeSlots: 0x4 soul, 0x8 leatherworking).
+-- A bag in the Reagent Bag slot whose type is not known yet is a specialty bag of unknown kind.
+-- Other profession bags (family set, another subclass) stay special pools that never count.
 ---------------------------------------------------------------------------------------------
+D.SPECIAL_NAMES = {reagent = 'Reagent Bag', soul = 'Soul Bag', leatherworking = 'Leatherworking Bag', unknown = 'Specialty bag'}
+-- What its slots take (no item is known ahead, so the free slots are never treated as universal).
+D.SPECIAL_TAKES = {reagent = 'only crafting reagents', soul = 'only soul shards',
+    leatherworking = 'only leatherworking materials', unknown = 'only items of its type'}
+local FAMILY_KIND = {[0x4] = 'soul', [0x8] = 'leatherworking'}
 local FAMILY_NAMES = {[0x1] = 'Quiver', [0x2] = 'Ammo pouch', [0x4] = 'Soul bag', [0x8] = 'Leatherworking bag',
     [0x20] = 'Herb bag', [0x40] = 'Enchanting bag', [0x80] = 'Engineering bag', [0x400] = 'Mining bag',
     [0x8000] = 'Fishing bag', [0x10000] = 'Cooking bag'}
@@ -327,6 +347,45 @@ end
 local function bagIndex(key)
     local e = type(Enum) == 'table' and type(Enum.BagIndex) == 'table' and Enum.BagIndex[key]
     return type(e) == 'number' and e or nil
+end
+local function containerSubclasses()
+    local e = type(Enum) == 'table' and type(Enum.ItemContainerSubclass) == 'table' and Enum.ItemContainerSubclass or {}
+    -- the documented values (ItemConstantsDocumentation) when the enum is missing
+    return {[e.Reagent or 11] = 'reagent', [e.Soul or 1] = 'soul', [e.Leatherworking or 7] = 'leatherworking'}, e.Bag or 0
+end
+local function safe(fn, ...)
+    if type(fn) ~= 'function' then return nil end
+    local ok, a, b, c, d, e, f, g = pcall(fn, ...)
+    if not ok then return nil end
+    return a, b, c, d, e, f, g
+end
+-- The item id of the bag put on in a container slot (nil: none, unknown or secret).
+function D.BagItemID(bag)
+    local toInv = C_Container and C_Container.ContainerIDToInventoryID or ContainerIDToInventoryID
+    local inv = safe(toInv, bag)
+    if not (readable(inv) and type(inv) == 'number') then return nil end
+    local id = safe(GetInventoryItemID, 'player', inv)
+    return readable(id) and type(id) == 'number' and id or nil
+end
+-- Kind of a bag: nil (ordinary), 'reagent' | 'soul' | 'leatherworking' | 'unknown' (the specialty
+-- bag) or 'other' (another profession bag / quiver: a special pool that never counts).
+function D.BagKind(bag, family, reagentSlot)
+    local id = D.BagItemID(bag)
+    if id then
+        local instant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+        local _, _, _, _, _, classID, subID = safe(instant, id)
+        local container = type(Enum) == 'table' and type(Enum.ItemClass) == 'table' and Enum.ItemClass.Container or 1
+        if readable(classID) and readable(subID) and classID == container and type(subID) == 'number' then
+            local kinds, plain = containerSubclasses()
+            if kinds[subID] then return kinds[subID] end
+            if subID ~= plain then return reagentSlot and 'unknown' or 'other' end
+        end
+    end
+    family = tonumber(family) or 0
+    if FAMILY_KIND[family] then return FAMILY_KIND[family] end
+    if reagentSlot then return 'unknown' end
+    if family ~= 0 then return 'other' end
+    return nil
 end
 -- {regular = {ids}, reagent = {ids}}
 function D.BagIds()
@@ -374,16 +433,16 @@ local function slotInfo(bag, slot)
     end
 end
 D.SlotInfo = slotInfo
--- A free slot to split a stack into (selling, Keep): an ordinary one first; one in the Reagent Bag
--- only for a stack that already lies in the Reagent Bag (anything else may not fit there).
+-- A free slot to split a stack into (selling, Keep): an ordinary one first; one in the specialty
+-- bag only for a stack that already lies in a bag of that kind (anything else may not fit there).
 function D.SplitSlot(scan, st)
-    local fromReagent = st and st.reagent
-    if not fromReagent and st and scan.bySlot then
+    local from = st and st.spec
+    if not from and st and scan.bySlot then
         local known = scan.bySlot[st.bag .. ':' .. st.slot]
-        fromReagent = known and known.reagent
+        from = known and known.spec
     end
-    for _, e in ipairs(scan.empty) do if not e.reagent then return e end end
-    if fromReagent then for _, e in ipairs(scan.empty) do if e.reagent then return e end end end
+    for _, e in ipairs(scan.empty) do if not e.spec then return e end end
+    if from then for _, e in ipairs(scan.empty) do if e.spec == from then return e end end end
 end
 D.Now = now
 local function pickup(bag, slot)
@@ -402,13 +461,18 @@ function D.MoneyText(c)
     return ('%dc'):format(cc)
 end
 
--- scan = {free, slots (backpack + ordinary bags + Reagent Bag: THE free-slot count),
---   regular = {free, slots} (backpack + ordinary bags), reagent = {free, slots, equipped},
---   special = {pool...} (profession / soul bags: not counted), stacks = {stack...}, totals[id],
---   bySlot["bag:slot"], empty = {{bag, slot, reagent}...} (free counted slots)}
--- stack = {bag, slot, id, count, locked, link, general (in a counted bag), reagent (in the Reagent Bag)}
+-- scan = {free, slots (backpack + ordinary bags, + the specialty bag while it is included: THE
+--   free-slot count), regular = {free, slots} (backpack + ordinary bags),
+--   spec = {free, slots, equipped, kind, counted} (the specialty bag: Reagent / Soul /
+--   Leatherworking Bag; counted = "Include specialty bag" is on),
+--   special = {pool...} (other profession bags, quivers: never counted), stacks = {stack...}, totals[id],
+--   bySlot["bag:slot"], empty = {{bag, slot, spec}...} (free slots of ordinary bags and the specialty bag)}
+-- stack = {bag, slot, id, count, locked, link, general (may be taken: ordinary bags and the Reagent
+--   Bag slot, as in 1.5.1), counted (in a bag whose free slots count), spec (kind, in the specialty bag)}
 function D.Scan()
-    local s = {free = 0, slots = 0, regular = {free = 0, slots = 0}, reagent = {free = 0, slots = 0, equipped = false},
+    local include = D.SpecialOn()
+    local s = {free = 0, slots = 0, regular = {free = 0, slots = 0},
+        spec = {free = 0, slots = 0, equipped = false, counted = include},
         special = {}, stacks = {}, totals = {}, bySlot = {}, empty = {}}
     local pools = {}
     for _, b in ipairs(D.Bags()) do
@@ -417,8 +481,12 @@ function D.Scan()
             local free, family = numFree(b.bag)
             if not (readable(free) and readable(family)) then s.unreadable = true; free, family = 0, 0 end
             family = tonumber(family) or 0
-            local key = not b.reagent and family ~= 0 and ('family:' .. family) or nil   -- the Reagent Bag always counts
-            if key then
+            local kind = D.BagKind(b.bag, family, b.reagent)
+            local spec = kind ~= nil and kind ~= 'other' and kind or nil
+            local general = b.reagent or family == 0            -- who may be taken: unchanged (1.5.1)
+            local counted = kind == nil or (spec ~= nil and include)
+            if kind == 'other' then
+                local key = 'family:' .. family
                 local pool = pools[key]
                 if not pool then
                     pool = {key = key, family = family, free = 0, slots = 0}
@@ -427,20 +495,24 @@ function D.Scan()
                 end
                 pool.free, pool.slots = pool.free + (free or 0), pool.slots + n
             else
-                local part = b.reagent and s.reagent or s.regular
+                local part = spec and s.spec or s.regular
                 part.free, part.slots = part.free + (free or 0), part.slots + n
-                if b.reagent then part.equipped = true end
-                s.free, s.slots = s.free + (free or 0), s.slots + n
+                if spec then
+                    part.equipped = true
+                    part.kind = (part.kind == nil or part.kind == spec) and spec or 'unknown'
+                end
+                if counted then s.free, s.slots = s.free + (free or 0), s.slots + n end
             end
             for slot = 1, n do
                 local info = slotInfo(b.bag, slot)
-                if not info and key == nil then
-                    s.empty[#s.empty + 1] = {bag = b.bag, slot = slot, reagent = b.reagent}   -- a free counted slot (selling: Keep split)
+                if not info and kind ~= 'other' then
+                    s.empty[#s.empty + 1] = {bag = b.bag, slot = slot, spec = spec}   -- a free slot (selling: Keep split)
                 elseif info and not (readable(info.itemID) and readable(info.count)) then
                     s.unreadable = true
                 elseif info and info.itemID then
                     local st = {bag = b.bag, slot = slot, id = info.itemID, count = info.count, locked = info.locked,
-                        link = info.link, general = key == nil, reagent = b.reagent, quality = readable(info.quality) and info.quality or nil}
+                        link = info.link, general = general, counted = counted, spec = spec,
+                        quality = readable(info.quality) and info.quality or nil}
                     s.stacks[#s.stacks + 1] = st
                     s.totals[st.id] = (s.totals[st.id] or 0) + st.count
                     s.bySlot[b.bag .. ':' .. slot] = st
@@ -628,7 +700,9 @@ function D.Plan(scan, ordered, all)
         same = {}, candidates = 0, eligible = {}, unknown = unknown}
     local byId = {}
     for _, st in ipairs(scan.stacks) do
-        if st.general then
+        -- a run to the target takes only stacks whose slot counts (specialty bag left out: deleting
+        -- there cannot raise Free slots); Clean bags now takes every candidate as before
+        if st.general and (all or st.counted) then
             local list = byId[st.id]
             if not list then list = {}; byId[st.id] = list end
             list[#list + 1] = st
@@ -973,14 +1047,14 @@ end
 function D.Selling() return D.sell ~= nil and D.sell.active == true end
 
 ---------------------------------------------------------------------------------------------
--- Offer (clean-up prompt): when the free slots (scan.free: ordinary bags + Reagent Bag) are at or below "Prompt when
+-- Offer (clean-up prompt): when the free slots (scan.free: ordinary bags + the specialty bag when included) are at or below "Prompt when
 -- free bag slots are at or below" (0 = full bags), offer to delete the cheapest stack that may go.
 --   * candidates = D.Qualify (listed items, gray items with Include all gray items; never Never
 --     destroy items), Keep (whole stacks only: pieces in bags - stack >= Keep), Maximum stack value
---     when on, not locked, counted bags only (ordinary + Reagent Bag; profession / soul bags not)
+--     when on, not locked, counted bags only (ordinary + the Reagent Bag slot while the specialty bag is included)
 --   * cheapest = vendor price per piece (item info) x pieces; an unloaded price is not 0: such a
 --     stack is listed (no price) but never offered, and the info is asked for
---   * free slots of profession / soul bags never count; the Reagent Bag does (1.5.1)
+--   * free slots of other profession bags never count; the specialty bag only while included (1.6.0)
 --   * a session: automatic when the free slots drop to the threshold (ends when they rise above
 --     it), or manual (Offer now, /ngcd trash: also above the threshold). Next skips the offered
 --     stack for this session only (never saved); once every candidate was skipped the offer
@@ -1022,7 +1096,7 @@ function D.TrashPlan(scan)
     if scan.unreadable then plan.low, plan.reason = false, 'unreadable'; return plan end
     local ctx = D.QualifyContext()
     for _, st in ipairs(scan.stacks) do
-        if st.general then
+        if st.general and st.counted then                                -- the offer frees a slot that counts
             local kind, r = D.Qualify(st.id, st.quality, ctx)
             if kind then
                 local total, unit = D.StackValue(st.id, st.count)
@@ -1250,7 +1324,7 @@ events:SetScript('OnEvent', function(_, event, a1, a2)
     elseif event == 'BAG_UPDATE_DELAYED' then
         D.Evaluate('bags')
     elseif event == 'BAG_CONTAINER_UPDATE' then
-        soon('bags')                -- a bag (also the Reagent Bag) put on, swapped or taken off
+        soon('bags')                -- a bag (also the specialty bag) put on, swapped or taken off
     elseif event == 'ITEM_LOCK_CHANGED' then
         if D.run or D.pending then soon('lock') end
     elseif event == 'GET_ITEM_INFO_RECEIVED' then

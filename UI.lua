@@ -226,7 +226,7 @@ local function newRow(list, i)
         local rule, plan = r.rule, D.plan
         if not (rule and plan) then return nil end
         if plan.rule and plan.rule.id == rule.id then return 'Next to delete', {'Smallest stack Keep allows goes first.'} end
-        if (plan.eligible[rule.id] or 0) == 0 then return 'Nothing to delete', {'Keep, or no stack in your bags (ordinary + Reagent Bag).'} end
+        if (plan.eligible[rule.id] or 0) == 0 then return 'Nothing to delete', {'Keep, or no stack in your bags that a clean-up may take.'} end
         return 'Waiting its turn', {'Items above it go first.'}
     end)
     try(r.name, 'SetWordWrap', false); try(r.name, 'SetHeight', 15)
@@ -424,9 +424,9 @@ function UI.Paint()
     for key, b in pairs(page.orderButtons) do paintTab(b, D.Order() == key) end
     UI.PaintView(page)
     local plan = D.plan
+    page.special:SetChecked(D.SpecialOn()); try(page.special, 'Paint')
     if plan then
-        local hex = plan.free < plan.target and RED_HEX or GREEN_HEX
-        page.free:SetText(('Free slots: |cff%s%d|r / %d'):format(hex, plan.free, plan.target))
+        page.free:SetText(D.FreeText(plan))
     else
         page.free:SetText('Free slots: —')
     end
@@ -450,14 +450,28 @@ function UI.Paint()
 end
 UI.Refresh = function() D.Evaluate('show'); UI.Paint(); if UI.UpdatePrompt then UI.UpdatePrompt() end end
 
--- Free slots split for tooltips: the sum, then ordinary / Reagent Bag (one place for every view).
+-- Free slots on the page: the counted sum against the target; with a specialty bag counted, the
+-- split ordinary + specialty after it, so no free slot looks universal: Free slots: 19 (16+3) / 3.
+function D.FreeText(plan)
+    local s = plan.scan
+    local hex = plan.free < plan.target and RED_HEX or GREEN_HEX
+    local split = ''
+    if s and s.spec and s.spec.equipped and s.spec.counted then
+        split = (' |cff%s(%d+%d)|r'):format(DIM_HEX, s.regular.free, s.spec.free)
+    end
+    return ('Free slots: |cff%s%d|r%s / %d'):format(hex, plan.free, split, plan.target)
+end
+-- Free slots split for tooltips: the sum, then ordinary / the specialty bag (one place for every view).
 function D.BagLines(s)
     local lines = {('Free bag slots: %d of %d.'):format(s.free, s.slots)}
     if s.regular then lines[#lines + 1] = ('  Ordinary bags: %d of %d.'):format(s.regular.free, s.regular.slots) end
-    if s.reagent and s.reagent.equipped then
-        lines[#lines + 1] = ('  Reagent Bag: %d of %d.'):format(s.reagent.free, s.reagent.slots)
+    local spec = s.spec
+    if spec and spec.equipped then
+        local name = D.SPECIAL_NAMES[spec.kind] or D.SPECIAL_NAMES.unknown
+        lines[#lines + 1] = ('  %s: %d of %d%s.'):format(name, spec.free, spec.slots, spec.counted and '' or ' (not counted)')
+        lines[#lines + 1] = ('  Its slots take %s: other loot needs an ordinary slot.'):format(D.SPECIAL_TAKES[spec.kind] or D.SPECIAL_TAKES.unknown)
     else
-        lines[#lines + 1] = '  Reagent Bag: none.'
+        lines[#lines + 1] = '  Specialty bag: none.'
     end
     return lines
 end
@@ -675,7 +689,7 @@ function UI.Build(page)
     page.slots:SetScript('OnEnterPressed', function(self) commitSlots(self); try(self, 'ClearFocus') end)
     page.slots:SetScript('OnEditFocusLost', commitSlots)
     page.slots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.FreeSlots())); try(self, 'ClearFocus') end)
-    hover(page.slots, 'Free slots', {'Free slots to keep in your bags: backpack, ordinary bags and Reagent Bag.', 'Profession and soul bags do not count. Never the bank.'})
+    hover(page.slots, 'Free slots', {'Free slots to keep in your bags: backpack and ordinary bags,', 'plus the specialty bag when included. Never the bank.'})
     label(page, 'Order', 290, y - 4, 50, 13)
     page.orderButtons = {}
     local ox = 340
@@ -748,8 +762,8 @@ function UI.Build(page)
     local by = LIST_Y - ROW * ROWS - 16
     local line = page:CreateTexture(nil, 'ARTWORK'); line:SetSize(LIST_W, 1); place(line, 'TOPLEFT', LIST_X, by + 6)
     local T = theme(); try(line, 'SetColorTexture', T.line[1], T.line[2], T.line[3], 1)
-    page.free = label(page, '', 22, by - 6, 170, 13)
-    page.freeHit = CreateFrame('Frame', nil, page); page.freeHit:SetSize(170, 20); place(page.freeHit, 'TOPLEFT', 22, by - 2)
+    page.free = label(page, '', 22, by - 6, 176, 13)
+    page.freeHit = CreateFrame('Frame', nil, page); page.freeHit:SetSize(176, 20); place(page.freeHit, 'TOPLEFT', 22, by - 2)
     try(page.freeHit, 'EnableMouse', true)
     hover(page.freeHit, freeTip)
     page.status = label(page, '', 200, by - 6, 190, 13)
@@ -769,7 +783,15 @@ function UI.Build(page)
     end)
     page.stop = button(page, 'Stop', 642, by - 2, 102, function() D.Stop(); UI.Paint() end)
     hover(page.stop, 'Stop', {'Ends the clean up now.'})
-    page.last = label(page, '', 22, by - 34, 600, 12)
+    page.last = label(page, '', 22, by - 34, 380, 12)
+    -- Include specialty bag (1.6.0): Reagent / Soul / Leatherworking Bag in Free slots and the threshold
+    label(page, 'Include specialty bag', 420, by - 34, 150, 13)
+    if kit().toggle then page.special = kit().toggle(page, 572, by - 32) else
+        page.special = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.special:SetPoint('TOPLEFT', 572, by - 30)
+    end
+    page.special:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetSpecialBag(self:GetChecked()); UI.Paint() end)
+    hover(page.special, 'Include specialty bag', {'On: free slots of your Reagent, Soul or Leatherworking Bag count in Free slots',
+        'and the prompt threshold. Its slots take only matching items. Off: ordinary bags only.'})
 
     -- clean-up offer, gray items, value limit, selling (1.4.0 / 1.5.0)
     local function toggle(x, y)
@@ -782,7 +804,7 @@ function UI.Build(page)
     label(page, 'Offer to delete cheapest trash when bags are full', 22, ty - 4, 340, 13)
     page.trash = toggle(366, ty)
     page.trash:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetTrashOffer(self:GetChecked()); UI.Paint() end)
-    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your free bag slots (ordinary + Reagent Bag) reach the threshold, a window offers',
+    hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your free bag slots (see Free slots) reach the threshold, a window offers',
         'the stack with the lowest vendor value (price x pieces): listed items, and gray items when included.',
         'Deletes only when you click Delete. Cancel: no new offer until free slots rise above the threshold.'})
     label(page, 'Prompt when free bag slots are at or below', 420, ty - 4, 280, 13)
@@ -798,7 +820,7 @@ function UI.Build(page)
     page.promptSlots:SetScript('OnEditFocusLost', commitPrompt)
     page.promptSlots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.PromptSlots())); try(self, 'ClearFocus') end)
     hover(page.promptSlots, 'Prompt when free bag slots are at or below', {'0 = when your bags are full. 2 = already at 2 free slots.',
-        'Counts backpack + ordinary bags + Reagent Bag. Profession and soul bags do not.'})
+        'Counts the same free slots as Free slots (specialty bag only when included).'})
     page.trashNow = button(page, 'Offer now', 750, ty, 100, function()
         local ok, why = D.OfferTrash()
         if not ok and why then addMessage(why, false); D.Say(why) end

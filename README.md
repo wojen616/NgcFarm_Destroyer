@@ -17,7 +17,8 @@ items** is on. Protected items and anything else are never touched.
   order is shown. The list is the deleting order: the next item has a red bar, items nothing of may
   go now (Keep, or no stack in your counted bags) are dimmed.
   Within one item the smallest qualifying stack goes first.
-- **Free slots** (default 1): free slots to keep in your bags (backpack + ordinary bags + Reagent Bag).
+- **Free slots** (default 1): free slots to keep in your bags (backpack + ordinary bags, + the specialty bag
+  while **Include specialty bag** is on).
 - **Clean up**: one run until Free slots is reached (or nothing more may go); every click deletes
   one stack and the button reads **Delete next** while the run is on. **Stop** ends it.
 - **Clean bags now**: one run that deletes every listed stack Keep allows, whatever Free slots says
@@ -40,7 +41,7 @@ items** is on. Protected items and anything else are never touched.
   Protection wins: protecting a listed item removes its rule, a protected item cannot be added.
   Protected items are shown under the list (*PROTECTED*); **x** removes the protection.
 - **Offer to delete cheapest trash when bags are full** (on by default, account): when no bag
-  slot is free (ordinary bags + Reagent Bag), one window offers the qualifying stack (same rules as above: list, gray when
+  slot is free (see Free slots), one window offers the qualifying stack (same rules as above: list, gray when
   included, never protected, Keep, not locked, counted bags only) with the lowest vendor value
   (price per piece × pieces): icon, name, pieces, value, **Delete** / **Cancel**. Items without a
   loaded vendor price are skipped (never 0). Delete checks the slot, its count, full bags and the
@@ -54,7 +55,7 @@ items** is on. Protected items and anything else are never touched.
   saved; after the last stack the window closes, no loop), Protect, Cancel. A new clean-up forgets
   the skips.
 - **Prompt when free bag slots are at or below** (default 0 = full bags): the offer opens when the
-  free slots (ordinary bags + Reagent Bag) reach it. Cancel: no automatic prompt until they rose above it
+  free slots (see Free slots) reach it. Cancel: no automatic prompt until they rose above it
   and dropped again. Offer now / `/ngcd trash` works at any number of free slots.
 - **Maximum stack value** (off by default): stacks worth more (vendor price × pieces) are never
   offered or deleted; with the limit on, a stack without a known price is not deleted. Selling
@@ -63,7 +64,7 @@ items** is on. Protected items and anything else are never touched.
   pieces, value, reason (*Trash*, *Your list* or both), Protect. Selecting a row deletes nothing.
 - **Auto-sell eligible items at vendors** (off by default): when a vendor opens, sells the listed
   and (when included) gray items, never Never destroy items, only the pieces above Keep (a stack is
-  split into a free ordinary slot, or a Reagent Bag slot for a stack from the Reagent Bag, when needed; no free slot = skipped, reason in chat). One sale
+  split into a free ordinary slot, or a specialty-bag slot for a stack from a bag of that kind, when needed; no free slot = skipped, reason in chat). One sale
   at a time, counted when the bags confirm it; failed ones stay in your bags; closing the vendor
   stops it. Chat summary: stacks, pieces, money received. Deleting waits while it sells.
 - **History** tab: the last 100 confirmed deletes and, apart, the last 100 sales; Clear history.
@@ -91,12 +92,25 @@ three failures in a row stop the run. Bags are read on events (`BAG_UPDATE_DELAY
 
 ## Special bags
 
-Free slots (1.5.1) = backpack + ordinary bags + Reagent Bag, one sum used by the target, the offer
-threshold and every view; stacks in the Reagent Bag qualify like the others. Bag ids come from the
-client (`Enum.BagIndex`): no `ReagentBag` there = no Reagent Bag. Profession bags, quivers and soul
-bags are not counted and their stacks are not taken; pieces there still count for Keep. Never the
-bank or other storage. The Free slots tooltip shows the sum, ordinary / Reagent Bag and each
-special bag.
+**Include specialty bag** (1.6.0, account, on when nothing is saved = the 1.5.x behaviour; next to
+*Last run*): one switch for the one specialty bag you can wear, a **Reagent Bag**, **Soul Bag** or
+**Leatherworking Bag**. On: its free slots count in Free slots, the target (Clean up, Auto) and
+*Prompt when free bag slots are at or below*. Off: ordinary bags only. A change repaints the counter
+and the threshold at once. It changes nothing about which items may go (list, gray, Never destroy,
+Keep, value limit, selling); with it off, a run to the target and the offer skip stacks in that bag,
+because deleting them cannot raise Free slots (Clean bags now still takes them).
+
+The bag is known by its type, never by name or slot number: the bag item put on
+(`C_Container.ContainerIDToInventoryID` → `GetInventoryItemID` → `GetItemInfoInstant`: class
+Container, subclass `Enum.ItemContainerSubclass` Reagent / Soul / Leatherworking), else the bag
+family (`GetContainerNumFreeSlots`: 0x4 soul, 0x8 leatherworking). A bag in the Reagent Bag slot of a
+type not known yet counts as a specialty bag. Bag ids come from the client (`Enum.BagIndex`).
+
+Its slots take only matching items, and the next loot is not known ahead, so its free slots are
+never shown as universal: *Free slots: 19 (16+3) / 3* (ordinary + specialty), and the tooltip names
+the bag, its free slots (or *not counted*) and what it takes. Other profession bags and quivers never
+count and their stacks are not taken; pieces there still count for Keep. Never the bank, bank bags
+or other storage.
 
 ## Baganator (optional)
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0 (2026-12-17)
+- **Include specialty bag** switch (account; on when nothing is saved, so the 1.5.x behaviour stays;
+  a saved choice is kept): one switch for the Reagent Bag, Soul Bag and Leatherworking Bag. On: its
+  free slots count in Free slots, the target and the offer threshold; off: ordinary bags only. A change
+  refreshes the counter and the threshold at once. Never the bank.
+- The bag is recognised by its type (bag item class/subclass, else bag family), not by name or slot.
+- Free slots shows the split when the bag counts, e.g. *19 (16+3) / 3*; the tooltip names the bag and
+  what it takes (its slots do not take any loot).
+- Unchanged: which items qualify, Never destroy, Keep, value limit, selling. With the switch off, a
+  run to the target and the offer skip stacks in the specialty bag (deleting them cannot raise Free
+  slots); Clean bags now and Candidates as before.
+
 ## 1.5.2 (2026-12-10)
 - Shorter Auto tooltip (two lines). Other tooltips were already short.
 
