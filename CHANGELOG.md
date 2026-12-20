@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1 (2026-12-20)
+- Regular bag slots counter (1.7.0) easier to read: moved to the **top right corner** of the backpack
+  button (Blizzard's number stays at the bottom), bright cyan, 3 px bigger than Blizzard's font, thick
+  outline and shadow. Same place whether Blizzard's number is shown or not.
+
 ## 1.8.0 (2026-12-20)
 - **Renamed to NgcFarm Destroyer** (addon folder and TOC `NgcFarm_Destroyer`, like the other NgcFarm
   modules). Title *NgcFarm Destroyer*; *Destroyer* in the NgcFarm module menu; chat lines start with

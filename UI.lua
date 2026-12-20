@@ -799,7 +799,7 @@ function UI.Build(page)
         page.bagCounter = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.bagCounter:SetPoint('TOPLEFT', 940, by - 30)
     end
     page.bagCounter:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetBagCounter(self:GetChecked()); UI.Paint() end)
-    hover(page.bagCounter, 'Show regular bag slots above Blizzard counter', {'A second number on the backpack button, above Blizzard\'s:',
+    hover(page.bagCounter, 'Show regular bag slots above Blizzard counter', {'A second number in the top right corner of the backpack button (Blizzard\'s is at the bottom):',
         'free slots of your backpack and regular bags only. Never the Reagent Bag or another specialty bag,',
         'whatever Include specialty bag says. Blizzard\'s number stays as it is.'})
 

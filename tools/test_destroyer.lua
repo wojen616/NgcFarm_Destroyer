@@ -1752,6 +1752,8 @@ F.GetStringWidth = function(self) return #(self.text or '') * 7 end
 F.GetStringHeight = function() return 12 end
 F.SetSize = function(self, w, h) self.w, self.h = w, h end
 F.SetTextColor = function(self, r, g, b) self.rgb = {r, g, b} end
+F.GetFont = function(self) return 'Fonts\\ARIALN.TTF', 12, 'OUTLINE' end
+F.SetFont = function(self, ...) self.font = {...} end
 local function counter() return _G.NgcDestroyerBagCounter end
 local function withButton(withNative, fn, nativeShown)
     local old = _G.MainMenuBarBackpackButton
@@ -1832,7 +1834,8 @@ test('bag counter: above Blizzard\'s number, on the button, takes no clicks; Bli
         local f = counter()
         eq(f.parent, btn, 'child of the button: its scale, Edit Mode size and UI scale apply')
         local p = pointsOf(f)[1]
-        eq(p[1], 'BOTTOM'); eq(p[2], btn.FreeSlots); eq(p[3], 'TOP')
+        eq(p[1], 'TOPRIGHT'); eq(p[2], btn); eq(p[3], 'TOPRIGHT'); eq(f.anchoredTo, 'corner')
+        eq(f.text.font[2], 15, 'NumberFontNormal 12 + 3'); eq(f.text.font[3], 'THICKOUTLINE')
         eq(f.clicks, false); eq(f.motion, true); eq(f.mouse, false)
         eq(btn.FreeSlots.text, '(24)'); eq(btn.FreeSlots.shown, true); eq(#btn.FreeSlots.points, 1)
         ok(f.text.rgb and f.text.rgb[3] == 1 and f.text.rgb[1] < 1, 'own colour, not Blizzard white')
@@ -1851,15 +1854,15 @@ test('bag counter: Blizzard\'s number hidden or missing -> ours still shows on t
         reset({[0] = {slots = 4, items = {}}})
         D.SetBagCounter(true)
         local f = counter()
-        eq(f.shown, true); eq(pointsOf(f)[1][2], btn, 'anchored to the button, where Blizzard\'s would be'); eq(f.anchoredTo, 'button')
+        eq(f.shown, true); eq(pointsOf(f)[1][2], btn); eq(f.anchoredTo, 'corner', 'same corner')
         btn.FreeSlots.shown = true                         -- displayFreeBagSlots turned on
         local ev = D.BagCounter._events; ev.scripts.OnEvent(ev, 'CVAR_UPDATE', 'displayFreeBagSlots')
-        eq(f.anchoredTo, 'native')
+        eq(f.anchoredTo, 'corner'); eq(#pointsOf(f), 1)
     end, false)
     withButton(false, function(btn)
         reset({[0] = {slots = 4, items = {}}})
         D.SetBagCounter(true)
-        eq(counter().shown, true); eq(counter().text.text, '4'); eq(counter().anchoredTo, 'button')
+        eq(counter().shown, true); eq(counter().text.text, '4'); eq(counter().anchoredTo, 'corner')
     end)
 end)
 

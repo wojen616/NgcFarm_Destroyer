@@ -1,7 +1,7 @@
 local addonName, ns = ...
 -- NgcDestroyer 1.7.0: "Show regular bag slots above Blizzard counter".
--- An extra number on Blizzard's backpack button, right above Blizzard's own free-slot count
--- (MainMenuBarBackpackButton.FreeSlots, "(24)", shown by the CVar displayFreeBagSlots). Ours =
+-- An extra number on Blizzard's backpack button, in its top right corner (1.8.1; 1.7.0 put it right
+-- above Blizzard's own free-slot count MainMenuBarBackpackButton.FreeSlots "(24)", too faint there). Ours =
 -- free slots of the backpack and the regular bags only (D.RegularBagSpace): no Reagent Bag, Soul
 -- Bag, Leatherworking Bag or other specialty bag, never the bank.
 --  * Blizzard's counter is never touched: no SetText/SetPoint/Hide on it, no hook on its code or
@@ -11,13 +11,14 @@ local addonName, ns = ...
 --    goes through to the button), it only reacts to the mouse over the number itself for its own
 --    tooltip.
 --  * off by default; turned off -> the frame is hidden and updates stop.
---  * a different colour and no brackets: it never looks like a copy of Blizzard's number.
+--  * a different colour, bigger, thick outline and no brackets: never a copy of Blizzard's number.
 local D = ns.D
 local C = {}
 D.BagCounter = C
 
-C.COLOR = {.45, .85, 1}            -- light blue; Blizzard's number is white
-C.GAP = 0                          -- px between Blizzard's number and ours
+C.COLOR = {.25, .95, 1}            -- bright cyan; Blizzard's number is white
+C.SIZE_UP = 3                      -- px larger than Blizzard's NumberFontNormal
+C.FLAGS = 'THICKOUTLINE'           -- thick black outline + shadow: readable on any bag icon
 C.NAME = 'NgcDestroyerBagCounter'
 
 local function try(obj, method, ...)
@@ -26,31 +27,15 @@ local function try(obj, method, ...)
 end
 
 function C.Button() return _G.MainMenuBarBackpackButton end
--- Blizzard's free-slot FontString (nil when this client has none).
-function C.Native(btn)
-    btn = btn or C.Button()
-    local fs = btn and btn.FreeSlots
-    if type(fs) == 'table' and type(fs.GetObjectType) == 'function' then return fs end
-    return nil
-end
-local function nativeShown(fs)
-    if not fs then return false end
-    local ok, shown = try(fs, 'IsShown')
-    return ok and shown and true or false
-end
 
--- Where ours sits: right above Blizzard's number while it is shown; else where it would be
--- (Blizzard puts it at CENTER 0,-10 of the button), so ours does not jump to another place.
+-- Where ours sits (1.8.1, after the first look in game): the top right corner of the button,
+-- away from Blizzard's number at the bottom, the same place whether Blizzard's number is shown,
+-- hidden or missing.
+C.INSET = 2                        -- px in from the button's corner
 function C.Anchor(f, btn)
-    local fs = C.Native(btn)
     try(f, 'ClearAllPoints')
-    if fs and nativeShown(fs) then
-        f:SetPoint('BOTTOM', fs, 'TOP', 0, C.GAP)
-        f.anchoredTo = 'native'
-    else
-        f:SetPoint('BOTTOM', btn, 'CENTER', 0, -3)
-        f.anchoredTo = 'button'
-    end
+    f:SetPoint('TOPRIGHT', btn, 'TOPRIGHT', -C.INSET, -C.INSET)
+    f.anchoredTo = 'corner'
 end
 
 local function showTip(self)
@@ -63,7 +48,7 @@ local function showTip(self)
     else
         try(GameTooltip, 'AddLine', ('%d of %d free: backpack and regular bags.'):format(free, slots), .8, .8, .8, true)
     end
-    try(GameTooltip, 'AddLine', 'No Reagent, Soul, Leatherworking or other specialty bag. The number below is Blizzard\'s.', .6, .6, .6, true)
+    try(GameTooltip, 'AddLine', 'No Reagent, Soul, Leatherworking or other specialty bag. The number at the bottom is Blizzard\'s.', .6, .6, .6, true)
     GameTooltip:Show()
 end
 local function hideTip(self)
@@ -81,6 +66,14 @@ function C.Ensure()
     f.text = f:CreateFontString(nil, 'OVERLAY', 'NumberFontNormal')
     try(f.text, 'SetPoint', 'CENTER', f, 'CENTER', 0, 0)
     try(f.text, 'SetTextColor', C.COLOR[1], C.COLOR[2], C.COLOR[3])
+    -- bigger and bolder than Blizzard's number: same typeface, +3 px, thick outline, shadow
+    local okFont, path, size = try(f.text, 'GetFont')
+    if okFont and type(path) == 'string' and type(size) == 'number' and size > 0 then
+        try(f.text, 'SetFont', path, size + C.SIZE_UP, C.FLAGS)
+        f.fontSize = size + C.SIZE_UP
+    end
+    try(f.text, 'SetShadowColor', 0, 0, 0, 1)
+    try(f.text, 'SetShadowOffset', 1, -1)
     try(f.text, 'SetJustifyH', 'CENTER')
     try(f, 'SetSize', 20, 12)
     -- never a click: only the pointer over the number itself, for our tooltip. A client without

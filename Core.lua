@@ -26,7 +26,7 @@ local addonName, ns = ...
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.8.0'}
+local D = {VERSION = '1.8.1'}
 ns.D = D
 _G.NgcDestroyer = D
 

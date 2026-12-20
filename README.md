@@ -115,14 +115,15 @@ or other storage.
 ## Regular bag slots on the backpack button
 
 **Show regular bag slots above Blizzard counter** (1.7.0, account, off when nothing is saved; next to
-*Include specialty bag*): a second, light blue number on Blizzard's backpack button
-(`MainMenuBarBackpackButton`), anchored right above Blizzard's own free-slot count
-(`MainMenuBarBackpackButton.FreeSlots`, shown by the CVar `displayFreeBagSlots`). It is the free slots
+*Include specialty bag*): a second number, bright cyan, 3 px bigger than Blizzard's with a thick
+outline, in the top right corner of Blizzard's backpack button (`MainMenuBarBackpackButton`; 1.8.1,
+1.7.0 put it right above Blizzard's own count at the bottom, `MainMenuBarBackpackButton.FreeSlots`,
+shown by the CVar `displayFreeBagSlots`). It is the free slots
 of the backpack and regular bags only (`D.RegularBagSpace`): the Reagent Bag slot and any specialty
 or profession bag (by type, as above) are always left out, whatever *Include specialty bag* says;
 never the bank. Hover the number for its tooltip *Free slots in regular bags*; the frame takes no
-clicks. Blizzard's number, its position and its tooltip are never changed. When Blizzard's number is
-off or missing, ours sits where Blizzard's would be; `?` = the game hid the bag data.
+clicks. Blizzard's number, its position and its tooltip are never changed. Blizzard's number shown, off or
+missing: ours stays in the corner; `?` = the game hid the bag data.
 
 ## Baganator (optional)
 
