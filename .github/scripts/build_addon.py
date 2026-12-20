@@ -287,14 +287,21 @@ def build(root, name, sha, out, require_luac=False, require_license=True):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', type=Path, default=Path('.'))
-    parser.add_argument('--name', help='addon name (default: the folder name of --root)')
+    parser.add_argument('--name', help='addon name (default: the only <Name>.toc in --root)')
     parser.add_argument('--sha', required=True, help='full commit id being built')
     parser.add_argument('--out', type=Path, default=Path('dist'))
     parser.add_argument('--require-luac', action='store_true')
     parser.add_argument('--no-license', action='store_true', help='do not require LICENSE')
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    name = args.name or root.name
+    name = args.name
+    if not name:
+        # The addon is named by its TOC (the repository may be named otherwise, e.g. NgcFarm_Destroyer).
+        tocs = sorted(p.stem for p in root.glob('*.toc'))
+        if len(tocs) != 1:
+            print(f'ERROR: expected exactly one .toc in {root}, found {tocs}', file=sys.stderr)
+            return 1
+        name = tocs[0]
     try:
         build(root, name, args.sha, args.out, args.require_luac, not args.no_license)
     except BuildError as error:

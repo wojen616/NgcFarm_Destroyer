@@ -119,6 +119,12 @@ class BuildAddonTests(unittest.TestCase):
         with self.assertRaises(b.BuildError):
             b.build(self.root, 'Other', SHA, self.out)
 
+    def test_name_from_the_only_toc(self):
+        self.assertEqual(b.main(['--root', str(self.root), '--sha', SHA, '--out', str(self.out)]), 0)
+        self.assertTrue((self.out / 'Demo-1.2.3-aaaaaaa.zip').exists())
+        self.write('Other.toc', '## Interface: 1\n')
+        self.assertEqual(b.main(['--root', str(self.root), '--sha', SHA, '--out', str(self.out)]), 1)
+
     def test_full_sha_required(self):
         with self.assertRaises(b.BuildError):
             b.build(self.root, 'Demo', 'abc1234', self.out)
