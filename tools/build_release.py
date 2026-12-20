@@ -1,4 +1,4 @@
-"""Build release/NgcFarm_Destroyer-<version>.zip from the TOC (version and file list) and Media/ (textures)."""
+"""Build release/NgcFarm_Destroyer-<version>.zip from the TOC (version and file list) and Media/ (textures) and LICENSE."""
 import pathlib
 import zipfile
 
@@ -19,6 +19,7 @@ def main():
         textures = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / 'Media').glob('*.tga'))
         for name in textures:
             z.write(ROOT / name, f'{NAME}/{name}')
+        z.write(ROOT / 'LICENSE', f'{NAME}/LICENSE')
     print(f'{out.relative_to(ROOT)}: {len(files)} Lua files, {len(textures)} textures')
 
 
