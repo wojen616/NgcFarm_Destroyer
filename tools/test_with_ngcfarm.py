@@ -35,7 +35,7 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     Auctionator = {API = {v1 = {GetAuctionPriceByItemID = function(_, id) return ({[2589] = 900, [4306] = 300})[id] end}}}
     local dns = {}
     local root = NGCD_ROOT
-    for _, name in ipairs({'Core.lua', 'Sell.lua', 'UI.lua', 'Baganator.lua'}) do
+    for _, name in ipairs({'Core.lua', 'Sell.lua', 'BagCounter.lua', 'UI.lua', 'Baganator.lua'}) do
         local f = assert(io.open(root .. '/' .. name, 'rb')); local text = f:read('*a'); f:close()
         assert(loadchunk(text, '@' .. name))('NgcDestroyer', dns)
     end
@@ -52,7 +52,8 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     assert(page.logo and page.clean and page.list, 'page built')
     -- 1.5.0 tabs and settings with the real NgcFarm widgets
     for _, key in ipairs({'candidates', 'protected', 'history', 'rules'}) do page.tabs[key].scripts.OnClick(page.tabs[key]) end
-    assert(page.list:IsShown() and page.trash and page.gray and page.limit and page.sell and page.promptSlots and page.maxValue, 'settings')
+    assert(page.list:IsShown() and page.trash and page.gray and page.limit and page.sell and page.promptSlots and page.maxValue and page.bagCounter, 'settings')
+    assert(page.bagCounter:GetChecked() == false, '1.7.0 counter off by default')
     D.AddRule(2589); D.AddRule(4306)
     D.SetOrder('ah')
     local o = D.OrderedRules()

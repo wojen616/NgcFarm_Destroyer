@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: NgcDestroyer
 ## Notes: NgcFarm module: deletes the items you list (and gray items, optional) to keep free bag slots; clean-up offer, Never destroy, candidates, auto-sell at vendors, history.
-## Version: 1.6.0
+## Version: 1.7.0
 ## Dependencies: NgcFarm
 ## OptionalDeps: Baganator
 ## IconTexture: Interface\AddOns\NgcDestroyer\Media\destroyer
@@ -11,5 +11,6 @@
 
 Core.lua
 Sell.lua
+BagCounter.lua
 UI.lua
 Baganator.lua

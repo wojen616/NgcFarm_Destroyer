@@ -112,6 +112,18 @@ the bag, its free slots (or *not counted*) and what it takes. Other profession b
 count and their stacks are not taken; pieces there still count for Keep. Never the bank, bank bags
 or other storage.
 
+## Regular bag slots on the backpack button
+
+**Show regular bag slots above Blizzard counter** (1.7.0, account, off when nothing is saved; next to
+*Include specialty bag*): a second, light blue number on Blizzard's backpack button
+(`MainMenuBarBackpackButton`), anchored right above Blizzard's own free-slot count
+(`MainMenuBarBackpackButton.FreeSlots`, shown by the CVar `displayFreeBagSlots`). It is the free slots
+of the backpack and regular bags only (`D.RegularBagSpace`): the Reagent Bag slot and any specialty
+or profession bag (by type, as above) are always left out, whatever *Include specialty bag* says;
+never the bank. Hover the number for its tooltip *Free slots in regular bags*; the frame takes no
+clicks. Blizzard's number, its position and its tooltip are never changed. When Blizzard's number is
+off or missing, ours sits where Blizzard's would be; `?` = the game hid the bag data.
+
 ## Baganator (optional)
 
 With Baganator loaded (also later), a corner widget marks the next stack in **red** and the other

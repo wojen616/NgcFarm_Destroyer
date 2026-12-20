@@ -26,7 +26,7 @@ local addonName, ns = ...
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.6.0'}
+local D = {VERSION = '1.7.0'}
 ns.D = D
 _G.NgcDestroyer = D
 
@@ -112,6 +112,7 @@ local function clean(m)
     m.trashOffer = m.trashOffer ~= false            -- trash offer: true only when nothing is saved; a saved false stays
     m.includeTrash = m.includeTrash ~= false        -- Include all gray items: the same rule
     m.specialBag = m.specialBag ~= false            -- Include specialty bag (1.6.0): on when nothing is saved (as 1.5.x); a saved false stays
+    m.bagCounter = m.bagCounter == true             -- 1.7.0 regular-bag counter on the backpack button: off unless turned on; a saved true stays
     local prot, pseen = {}, {}
     for _, v in ipairs(type(m.protected) == 'table' and m.protected or {}) do
         local id = tonumber(v)
@@ -165,6 +166,7 @@ function D.ReportOn() return D.ModuleDB().report ~= false end
 function D.TrashOn() return D.ModuleDB().trashOffer ~= false end
 function D.TrashIncluded() return D.ModuleDB().includeTrash ~= false end
 function D.SpecialOn() return D.ModuleDB().specialBag ~= false end
+function D.BagCounterOn() return D.ModuleDB().bagCounter == true end
 function D.Protected() return D.ModuleDB().protected end
 function D.LimitOn() return D.ModuleDB().maxValueOn == true end
 function D.MaxValue() return D.ModuleDB().maxValue end
@@ -260,6 +262,11 @@ end
 -- Include specialty bag: only what counts as free space (counter, target, offer threshold).
 function D.SetSpecialBag(on)
     D.ModuleDB().specialBag = on and true or false
+    D.Changed('settings')
+end
+-- Show regular bag slots above Blizzard counter (1.7.0): only the extra number on the backpack button.
+function D.SetBagCounter(on)
+    D.ModuleDB().bagCounter = on and true or false
     D.Changed('settings')
 end
 -- Only the rule: the item stays in your bags.
@@ -433,6 +440,28 @@ local function slotInfo(bag, slot)
     end
 end
 D.SlotInfo = slotInfo
+-- Free slots of the backpack and the regular bags only (1.7.0, the counter on the backpack
+-- button): never the Reagent Bag slot, a specialty bag (Reagent / Soul / Leatherworking) or any
+-- other profession bag or quiver, whatever "Include specialty bag" says; never the bank. The bag
+-- type decides (D.BagKind), not its name or slot number. Counts only free slots, no item scan.
+-- Returns free, slots, unreadable (true when the game hid a value: free is then unknown).
+function D.RegularBagSpace()
+    local free, slots, unreadable = 0, 0, false
+    for _, bag in ipairs(D.BagIds().regular) do
+        local n = numSlots(bag)
+        if not readable(n) then
+            unreadable = true
+        elseif type(n) == 'number' and n > 0 then
+            local f, family = numFree(bag)
+            if not (readable(f) and readable(family)) then
+                unreadable = true
+            elseif D.BagKind(bag, family, false) == nil then
+                free, slots = free + (tonumber(f) or 0), slots + n
+            end
+        end
+    end
+    return free, slots, unreadable
+end
 -- A free slot to split a stack into (selling, Keep): an ordinary one first; one in the specialty
 -- bag only for a stack that already lies in a bag of that kind (anything else may not fit there).
 function D.SplitSlot(scan, st)

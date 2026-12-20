@@ -221,7 +221,7 @@ local function load(file)
     local chunk = assert(loadfile(file))
     chunk('NgcDestroyer', ns)
 end
-load('Core.lua'); load('Sell.lua'); load('UI.lua'); load('Baganator.lua')
+load('Core.lua'); load('Sell.lua'); load('BagCounter.lua'); load('UI.lua'); load('Baganator.lua')
 local D = ns.D
 local eventFrame = D._events
 function fire(e, ...)
@@ -624,7 +624,7 @@ test('saved data: rules, order, target and Auto only; no run state', function()
     local keys = {}
     for k in pairs(db) do keys[#keys + 1] = k end
     table.sort(keys)
-    eq(table.concat(keys, ','), 'autoSell,chars,freeSlots,history,includeTrash,maxValue,maxValueOn,order,promptSlots,protected,report,rules,specialBag,trashOffer')
+    eq(table.concat(keys, ','), 'autoSell,bagCounter,chars,freeSlots,history,includeTrash,maxValue,maxValueOn,order,promptSlots,protected,report,rules,specialBag,trashOffer')
     eq(db.chars['Farmer-Forever'].auto, true)
     for _, r in ipairs(db.rules) do
         local rk = {}
@@ -1722,6 +1722,183 @@ test('specialty: page switch saves, repaints the counter and the threshold at on
         page.special:SetChecked(false); page.special.scripts.OnClick(page.special)
         eq(saved.destroyer.specialBag, false); eq(D.plan.free, 1)
         ok(not page.free.text:find('+', 1, true) and page.free.text:find('|r / 1', 1, true), page.free.text)
+    end)
+end)
+
+-- 1.7.0: Show regular bag slots above Blizzard counter (BagCounter.lua)
+-- Blizzard's backpack button with its own free-slot FontString (FreeSlots, CENTER 0,-10)
+local function blizzardButton(withNative, nativeShown)
+    local btn = CreateFrame('ItemButton', 'MainMenuBarBackpackButton', UIParent)
+    btn.level = 4
+    function btn:GetFrameLevel() return self.level end
+    if withNative then
+        local fs = CreateFrame('FontString', nil, btn)
+        function fs:GetObjectType() return 'FontString' end
+        fs.text, fs.shown, fs.points = '(24)', nativeShown ~= false, {{'CENTER', btn, 'CENTER', 0, -10}}
+        function fs:SetPoint(...) error('Blizzard counter moved') end
+        function fs:ClearAllPoints() error('Blizzard counter cleared') end
+        function fs:SetText() error('Blizzard counter text changed') end
+        btn.FreeSlots = fs
+    end
+    return btn
+end
+local function pointsOf(f) return f.points end
+F.SetPoint = function(self, ...) self.points = self.points or {}; self.points[#self.points + 1] = {...} end
+F.ClearAllPoints = function(self) self.points = {} end
+F.SetMouseClickEnabled = function(self, v) self.clicks = v end
+F.SetMouseMotionEnabled = function(self, v) self.motion = v end
+F.EnableMouse = function(self, v) self.mouse = v end
+F.GetStringWidth = function(self) return #(self.text or '') * 7 end
+F.GetStringHeight = function() return 12 end
+F.SetSize = function(self, w, h) self.w, self.h = w, h end
+F.SetTextColor = function(self, r, g, b) self.rgb = {r, g, b} end
+local function counter() return _G.NgcDestroyerBagCounter end
+local function withButton(withNative, fn, nativeShown)
+    local old = _G.MainMenuBarBackpackButton
+    local btn = blizzardButton(withNative, nativeShown)
+    local C = D.BagCounter
+    C.frame = nil; _G.NgcDestroyerBagCounter = nil
+    local okRun, err = pcall(fn, btn, C)
+    _G.MainMenuBarBackpackButton = old
+    C.frame = nil; _G.NgcDestroyerBagCounter = nil
+    if not okRun then error(err, 0) end
+end
+local function bagEvent(e) local ev = D.BagCounter._events; ev.scripts.OnEvent(ev, e) end
+
+test('bag counter: off when nothing is saved (look unchanged), a saved choice stays', function()
+    withButton(true, function(btn)
+        reset(full({{id = 2589, n = 1}}))
+        eq(D.BagCounterOn(), false); eq(saved.destroyer.bagCounter, false)
+        bagEvent('PLAYER_ENTERING_WORLD')
+        eq(counter(), nil, 'no extra frame while off')
+        D.SetBagCounter(true)
+        saved.destroyer.bagCounter = true; D._db = nil          -- /reload or a new version: kept
+        eq(D.BagCounterOn(), true); eq(saved.destroyer.bagCounter, true)
+        saved.destroyer.bagCounter = 'junk'; D._db = nil
+        eq(D.BagCounterOn(), false, 'only a real true turns it on')
+    end)
+end)
+
+test('bag counter: regular bags only; Reagent Bag never counts, whatever Include specialty bag says', function()
+    withReagent(5, function() withButton(true, function(btn, C)
+        reset({[0] = {slots = 4, items = {{id = 2589, n = 1}}},                       -- 3 free
+            [1] = {slots = 6, item = 50005, items = {{id = 765, n = 1}}},              -- 'Reagent Bag' by name, an ordinary bag by type: 5 free
+            [5] = {slots = 8, item = 50001, items = {}},                               -- Reagent Bag: 8 free, never here
+            [6] = {slots = 20, items = {}}})                                           -- bank tab: never
+        D.SetBagCounter(true)
+        eq(counter().text.text, '8'); eq(counter().shown, true)
+        local free, slots = D.RegularBagSpace(); eq(free, 8); eq(slots, 10)
+        D.SetSpecialBag(true); eq(counter().text.text, '8', 'switch on')
+        D.SetSpecialBag(false); eq(counter().text.text, '8', 'switch off')
+        eq(D.plan.free, 8); D.SetSpecialBag(true); eq(D.plan.free, 16, 'NgcDestroyer threshold still uses its switch')
+    end) end)
+end)
+
+test('bag counter: full specialty bag (Soul / Leatherworking in a bag slot) is left out; type, not name, decides', function()
+    withButton(true, function(btn)
+        reset({[0] = {slots = 4, items = {{id = 2589, n = 1}}},                       -- 3 free
+            [1] = {slots = 2, item = 50002, items = {{id = 6948, n = 1}, {id = 6948, n = 1}}},   -- Soul Bag, full
+            [2] = {slots = 4, item = 50003, items = {}},                               -- Leatherworking Bag, 4 free
+            [3] = {slots = 4, item = 50004, items = {}},                               -- Herb bag: other profession bag
+            [4] = {slots = 4, item = 50001, items = {}}})                              -- 'Big Pouch' = Reagent type
+        D.SetBagCounter(true)
+        eq(counter().text.text, '3')
+        bagInfoKnown = false                                                           -- item info not loaded: the family decides
+        bags[1].family, bags[2].family, bags[3].family, bags[4].family = 0x4, 0x8, 0x20, 0
+        bagEvent('BAG_UPDATE_DELAYED')
+        eq(counter().text.text, '7', 'unknown type in bag 4 with family 0 counts as regular; the others stay out')
+        bagInfoKnown = true
+    end)
+end)
+
+test('bag counter: bag put on / swapped / taken off and new contents update it', function()
+    withButton(true, function(btn)
+        reset({[0] = {slots = 4, items = {}}})
+        D.SetBagCounter(true); eq(counter().text.text, '4')
+        bags[1] = {slots = 10, family = 0, items = {}, item = 50005}; bagEvent('BAG_CONTAINER_UPDATE')
+        eq(counter().text.text, '14', 'bag put on')
+        bags[1] = {slots = 10, family = 0, items = {}, item = 50002}; bagEvent('BAG_CONTAINER_UPDATE')
+        eq(counter().text.text, '4', 'swapped for a Soul Bag')
+        bags[1] = {slots = 0, family = 0, items = {}}; bags[0].items[1] = {id = 2589, n = 1}; bagEvent('BAG_UPDATE_DELAYED')
+        eq(counter().text.text, '3', 'taken off + looted')
+        bagEvent('PLAYER_ENTERING_WORLD'); eq(counter().text.text, '3', '/reload')
+    end)
+end)
+
+test('bag counter: above Blizzard\'s number, on the button, takes no clicks; Blizzard\'s counter untouched', function()
+    withButton(true, function(btn)
+        reset({[0] = {slots = 4, items = {}}})
+        D.SetBagCounter(true)
+        local f = counter()
+        eq(f.parent, btn, 'child of the button: its scale, Edit Mode size and UI scale apply')
+        local p = pointsOf(f)[1]
+        eq(p[1], 'BOTTOM'); eq(p[2], btn.FreeSlots); eq(p[3], 'TOP')
+        eq(f.clicks, false); eq(f.motion, true); eq(f.mouse, false)
+        eq(btn.FreeSlots.text, '(24)'); eq(btn.FreeSlots.shown, true); eq(#btn.FreeSlots.points, 1)
+        ok(f.text.rgb and f.text.rgb[3] == 1 and f.text.rgb[1] < 1, 'own colour, not Blizzard white')
+        ok(not f.text.text:find('%('), 'no brackets like Blizzard')
+        -- tooltip: ours only, on our number
+        f.scripts.OnEnter(f)
+        eq(GameTooltip.text, 'Free slots in regular bags')
+        f.scripts.OnLeave(f)
+        bagEvent('UI_SCALE_CHANGED'); bagEvent('DISPLAY_SIZE_CHANGED'); bagEvent('EDIT_MODE_LAYOUTS_UPDATED')
+        eq(#pointsOf(f), 1, 'one anchor after a scale / layout change')
+    end)
+end)
+
+test('bag counter: Blizzard\'s number hidden or missing -> ours still shows on the button', function()
+    withButton(true, function(btn)
+        reset({[0] = {slots = 4, items = {}}})
+        D.SetBagCounter(true)
+        local f = counter()
+        eq(f.shown, true); eq(pointsOf(f)[1][2], btn, 'anchored to the button, where Blizzard\'s would be'); eq(f.anchoredTo, 'button')
+        btn.FreeSlots.shown = true                         -- displayFreeBagSlots turned on
+        local ev = D.BagCounter._events; ev.scripts.OnEvent(ev, 'CVAR_UPDATE', 'displayFreeBagSlots')
+        eq(f.anchoredTo, 'native')
+    end, false)
+    withButton(false, function(btn)
+        reset({[0] = {slots = 4, items = {}}})
+        D.SetBagCounter(true)
+        eq(counter().shown, true); eq(counter().text.text, '4'); eq(counter().anchoredTo, 'button')
+    end)
+end)
+
+test('bag counter: no backpack button (bag bar replaced) -> no error, nothing shown', function()
+    local old = _G.MainMenuBarBackpackButton
+    _G.MainMenuBarBackpackButton = nil; D.BagCounter.frame = nil; _G.NgcDestroyerBagCounter = nil
+    reset({[0] = {slots = 4, items = {}}})
+    D.SetBagCounter(true); bagEvent('PLAYER_ENTERING_WORLD')
+    eq(counter(), nil)
+    _G.MainMenuBarBackpackButton = old
+end)
+
+test('bag counter: hidden values -> "?" (never a guess)', function()
+    withButton(true, function(btn)
+        reset({[0] = {slots = 4, items = {}}})
+        D.SetBagCounter(true); eq(counter().text.text, '4')
+        local oldSecret = issecretvalue
+        issecretvalue = function(v) return v == 4 end
+        bagEvent('BAG_UPDATE_DELAYED')
+        issecretvalue = oldSecret
+        eq(counter().text.text, '?')
+    end)
+end)
+
+test('bag counter: page switch turns it on and off; off removes our number only', function()
+    withButton(true, function(btn)
+        reset({[0] = {slots = 4, items = {{id = 2589, n = 1}}}})
+        local page = CreateFrame('Frame')
+        registered.Build(page, NgcFarmAPI)
+        registered.OnShow(page)
+        eq(page.bagCounter.checked, false)
+        page.bagCounter:SetChecked(true); page.bagCounter.scripts.OnClick(page.bagCounter)
+        eq(saved.destroyer.bagCounter, true); eq(counter().shown, true); eq(counter().text.text, '3')
+        page.bagCounter:SetChecked(false); page.bagCounter.scripts.OnClick(page.bagCounter)
+        eq(saved.destroyer.bagCounter, false); eq(counter().shown, false)
+        bagEvent('BAG_UPDATE_DELAYED'); eq(counter().shown, false, 'stays off')
+        eq(btn.FreeSlots.shown, true); eq(btn.FreeSlots.text, '(24)')
+        page.bagCounter:SetChecked(true); page.bagCounter.scripts.OnClick(page.bagCounter)
+        eq(counter().shown, true, 'on again: the same frame')
     end)
 end)
 

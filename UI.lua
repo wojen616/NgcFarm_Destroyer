@@ -425,6 +425,7 @@ function UI.Paint()
     UI.PaintView(page)
     local plan = D.plan
     page.special:SetChecked(D.SpecialOn()); try(page.special, 'Paint')
+    if page.bagCounter then page.bagCounter:SetChecked(D.BagCounterOn()); try(page.bagCounter, 'Paint') end
     if plan then
         page.free:SetText(D.FreeText(plan))
     else
@@ -792,6 +793,15 @@ function UI.Build(page)
     page.special:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetSpecialBag(self:GetChecked()); UI.Paint() end)
     hover(page.special, 'Include specialty bag', {'On: free slots of your Reagent, Soul or Leatherworking Bag count in Free slots',
         'and the prompt threshold. Its slots take only matching items. Off: ordinary bags only.'})
+    -- 1.7.0: an extra number above Blizzard's free-slot count on the backpack button (BagCounter.lua)
+    label(page, 'Show regular bag slots above Blizzard counter', 636, by - 34, 300, 13)
+    if kit().toggle then page.bagCounter = kit().toggle(page, 940, by - 32) else
+        page.bagCounter = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.bagCounter:SetPoint('TOPLEFT', 940, by - 30)
+    end
+    page.bagCounter:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetBagCounter(self:GetChecked()); UI.Paint() end)
+    hover(page.bagCounter, 'Show regular bag slots above Blizzard counter', {'A second number on the backpack button, above Blizzard\'s:',
+        'free slots of your backpack and regular bags only. Never the Reagent Bag or another specialty bag,',
+        'whatever Include specialty bag says. Blizzard\'s number stays as it is.'})
 
     -- clean-up offer, gray items, value limit, selling (1.4.0 / 1.5.0)
     local function toggle(x, y)

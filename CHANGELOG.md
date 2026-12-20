@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.0 (2026-12-20)
+- **Show regular bag slots above Blizzard counter** (account; off when nothing is saved, so the bag
+  button looks as before; a saved choice is kept; next to *Include specialty bag*): a second number on
+  Blizzard's backpack button, right above Blizzard's own free-slot count *(24)*. It counts free slots of
+  the backpack and regular bags only, never the Reagent Bag, Soul Bag, Leatherworking Bag or any other
+  specialty bag (by bag type, whatever *Include specialty bag* says), never the bank.
+- Light blue, no brackets, own tooltip *Free slots in regular bags* on the number itself; it takes no
+  clicks (clicks, drags and dropped items reach the button). Blizzard's counter and tooltip are not
+  touched. A child of the button, so the bag bar size, UI scale and resolution apply to it.
+- Updates on bag contents, a bag put on / swapped / taken off, entering the world and /reload, UI
+  scale, resolution, Edit Mode layout and Blizzard's counter turned on or off (CVar
+  displayFreeBagSlots). Blizzard's number off or missing: ours still shows where it would be.
+  Switched off: our number is hidden.
+
 ## 1.6.0 (2026-12-17)
 - **Include specialty bag** switch (account; on when nothing is saved, so the 1.5.x behaviour stays;
   a saved choice is kept): one switch for the Reagent Bag, Soul Bag and Leatherworking Bag. On: its
