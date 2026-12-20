@@ -1,0 +1,85 @@
+# Every push to main: build the addon package from the TOC, check it and publish it
+# as a GitHub Release of its own (tag build-<TOC version>-<short commit>).
+# No manual tags. A failing check publishes nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One release job at a time per branch, in push order, so "latest" is always
+# the newest commit of main.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Lua 5.1 (syntax check)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q lua5.1
+
+      - name: Test the package builder
+        run: python3 -I -m unittest discover -s .github/scripts -p 'test_*.py' -v
+
+      - name: Build and check the package
+        id: build
+        run: >
+          python3 -I .github/scripts/build_addon.py
+          --name "${{ github.event.repository.name }}"
+          --sha "$GITHUB_SHA" --out dist --require-luac
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.build.outputs.tag }}
+          TITLE: ${{ steps.build.outputs.title }}
+        run: |
+          set -euo pipefail
+          # The tag of this build must not point at another commit.
+          if existing=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "::error::tag $TAG already points at $existing"
+              exit 1
+            fi
+          fi
+          assets=(dist/*.zip dist/*.zip.sha256 dist/*.json)
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            # Re-run of the same commit: the build is reproducible, same bytes.
+            gh release upload "$TAG" "${assets[@]}" --repo "$REPO" --clobber
+          else
+            head=$(gh api "repos/$REPO/commits/main" --jq .sha)
+            latest=false
+            if [ "$head" = "$GITHUB_SHA" ]; then latest=true; fi
+            gh release create "$TAG" "${assets[@]}" --repo "$REPO" \
+              --target "$GITHUB_SHA" --title "$TITLE" --notes-file dist/notes.md \
+              --latest="$latest"
+          fi
+
+      - name: Check the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.build.outputs.tag }}
+          ZIP: ${{ steps.build.outputs.zip }}
+          SHA256: ${{ steps.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p check
+          gh release download "$TAG" --repo "$REPO" --dir check --pattern "$ZIP" --pattern "$ZIP.sha256"
+          (cd check && sha256sum -c "$ZIP.sha256")
+          echo "$SHA256  check/$ZIP" | sha256sum -c -

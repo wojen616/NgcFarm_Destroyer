@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+
+# GitHub release build output
+dist/
