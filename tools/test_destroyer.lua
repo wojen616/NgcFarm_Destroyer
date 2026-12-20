@@ -219,7 +219,7 @@ NgcFarmAPI = {
 local ns = {}
 local function load(file)
     local chunk = assert(loadfile(file))
-    chunk('NgcDestroyer', ns)
+    chunk('NgcFarm_Destroyer', ns)
 end
 load('Core.lua'); load('Sell.lua'); load('BagCounter.lua'); load('UI.lua'); load('Baganator.lua')
 local D = ns.D
@@ -262,15 +262,15 @@ local tests = {}
 local function test(name, fn) tests[#tests + 1] = {name, fn} end
 
 test('registers as an NgcFarm module with its icon', function()
-    ok(registered and registered.id == 'destroyer' and registered.name == 'NgcDestroyer', 'registered')
-    ok(registered.icon:find('NgcDestroyer\\Media\\destroyer'), 'icon path')
+    ok(registered and registered.id == 'destroyer' and registered.name == 'Destroyer', 'registered')
+    ok(registered.icon:find('NgcFarm_Destroyer\\Media\\destroyer'), 'icon path')
     ok(type(registered.Build) == 'function' and type(registered.OnShow) == 'function', 'callbacks')
 end)
 
 test('NgcFarm 3.4 shortcut: Destroyer / Open bag cleanup opens the page only', function()
     local sc = registered.shortcut
     ok(sc and sc.label == 'Destroyer' and sc.action == 'Open bag cleanup' and type(sc.Open) == 'function', 'shortcut')
-    local toc = assert(io.open('NgcDestroyer.toc', 'rb')):read('*a')
+    local toc = assert(io.open('NgcFarm_Destroyer.toc', 'rb')):read('*a')
     ok(toc:find('## X-NgcFarm-Module: destroyer', 1, true) and toc:find('## X-NgcFarm-Name: Destroyer', 1, true), 'TOC fields')
     local openedId
     local open = NgcFarmAPI.Open
@@ -752,13 +752,13 @@ test('Report deleted items: one local line per confirmed stack, with the coloure
     eq(#chat, before, 'nothing before the bags confirm')
     confirm()
     eq(#chat, before + 1)
-    eq(chat[#chat], '|cffd9a06b[NgcDestroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\1515')
+    eq(chat[#chat], '|cffd9a06b[NgcFarm Destroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\1515')
     fire('BAG_UPDATE_DELAYED'); fire('BAG_UPDATE_DELAYED'); D.Evaluate('bags')
     eq(#chat, before + 1, 'no duplicates on later bag updates')
     -- Auto reports too
     bags[0].items[2] = {id = 2589, n = 7}
     D.SetAuto(true); advance(.31); click(); confirm()
-    eq(chat[#chat], '|cffd9a06b[NgcDestroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\1517')
+    eq(chat[#chat], '|cffd9a06b[NgcFarm Destroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\1517')
     -- off: silent, deleting unchanged
     D.SetReport(false)
     eq(saved.destroyer.report, false, 'saved')
@@ -845,7 +845,7 @@ test('Clean bags now: Keep = 0 takes all stacks, reports each, Stop cancels', fu
     D.CleanAll(); confirm()
     step(); confirm()
     eq(#chat, n + 2, 'confirmed deletes reported')
-    eq(chat[#chat], '|cffd9a06b[NgcDestroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\15112')
+    eq(chat[#chat], '|cffd9a06b[NgcFarm Destroyer]|r Deleted: |cffffffff|Hitem:2589|h[Linen Cloth]|h|r \195\15112')
     D.Stop()
     step(); click()
     eq(deletedIDs(), '2589x5,2589x12', 'nothing after Stop')
@@ -1020,7 +1020,7 @@ test('trash: cursor busy, delete refused, blocked by the game', function()
     eq(deleteClick(), 'cursor'); eq(offerFrame().note.text, 'Empty your cursor first.'); others = nil
     deleteBlocked = true
     eq(deleteClick(), 'failed'); eq(cursor, nil, 'stack back'); eq(bags[0].items[1].locked, false)
-    deleteHook = function() fire('ADDON_ACTION_FORBIDDEN', 'NgcDestroyer', 'DeleteCursorItem()') end
+    deleteHook = function() fire('ADDON_ACTION_FORBIDDEN', 'NgcFarm_Destroyer', 'DeleteCursorItem()') end
     eq(deleteClick(), 'blocked'); eq(cursor, nil)
     ok(not offerShown(), 'closed after a block'); eq(D.trash.suppressed, true, 'not retried')
     deleteHook, deleteBlocked = nil, false

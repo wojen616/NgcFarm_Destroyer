@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0 (2026-12-20)
+- **Renamed to NgcFarm Destroyer** (addon folder and TOC `NgcFarm_Destroyer`, like the other NgcFarm
+  modules). Title *NgcFarm Destroyer*; *Destroyer* in the NgcFarm module menu; chat lines start with
+  *[NgcFarm Destroyer]*. Settings stay where they were (NgcFarmDB.modules.destroyer): nothing to move.
+- Install: remove the old `NgcDestroyer` folder from AddOns (the NGC updater moves it to its backups),
+  otherwise both would load. Slash command `/ngcd` unchanged.
+- MIT license (LICENSE) and a GitHub release built for every commit on main.
+
 ## 1.7.0 (2026-12-20)
 - **Show regular bag slots above Blizzard counter** (account; off when nothing is saved, so the bag
   button looks as before; a saved choice is kept; next to *Include specialty bag*): a second number on

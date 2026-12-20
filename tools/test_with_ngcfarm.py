@@ -37,7 +37,7 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     local root = NGCD_ROOT
     for _, name in ipairs({'Core.lua', 'Sell.lua', 'BagCounter.lua', 'UI.lua', 'Baganator.lua'}) do
         local f = assert(io.open(root .. '/' .. name, 'rb')); local text = f:read('*a'); f:close()
-        assert(loadchunk(text, '@' .. name))('NgcDestroyer', dns)
+        assert(loadchunk(text, '@' .. name))('NgcFarm_Destroyer', dns)
     end
     local D = dns.D
     D._events.scripts.OnEvent(D._events, 'PLAYER_LOGIN')
@@ -45,10 +45,10 @@ test('NgcDestroyer: page in the NgcFarm window', function()
     local panel = ns.UI.panel
     local button
     for _, b in ipairs(panel.moduleButtons) do if b.moduleID == 'destroyer' then button = b end end
-    assert(button and button:GetText():find('NgcDestroyer', 1, true) and button:GetText():find('NgcDestroyer\\Media\\destroyer', 1, true), 'Modules entry with icon')
+    assert(button and button:GetText():find('Destroyer', 1, true) and button:GetText():find('NgcFarm_Destroyer\\Media\\destroyer', 1, true), 'Modules entry with icon')
     button.scripts.OnClick(button)
     local page = panel.modulePages.destroyer
-    assert(panel.tab == 'module:destroyer' and panel.header:GetText() == 'NgcDestroyer' and page and not page.error, page and page.error and page.error:GetText())
+    assert(panel.tab == 'module:destroyer' and panel.header:GetText() == 'Destroyer' and page and not page.error, page and page.error and page.error:GetText())
     assert(page.logo and page.clean and page.list, 'page built')
     -- 1.5.0 tabs and settings with the real NgcFarm widgets
     for _, key in ipairs({'candidates', 'protected', 'history', 'rules'}) do page.tabs[key].scripts.OnClick(page.tabs[key]) end

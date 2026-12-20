@@ -1,6 +1,6 @@
-# NgcDestroyer
+# NgcFarm Destroyer
 
-An [NgcFarm](../NgcFarm) module (sidebar → **Modules → NgcDestroyer**) that deletes the items **you
+An [NgcFarm](../NgcFarm) module (sidebar → **Modules → Destroyer**) that deletes the items **you
 list** from your bags to keep a number of free bag slots, and gray items when **Include all gray
 items** is on. Protected items and anything else are never touched.
 
@@ -29,7 +29,7 @@ items** is on. Protected items and anything else are never touched.
   the next stack, right-click stops, Shift-drag moves it. The game does not let an addon delete
   without a click, so Auto never deletes by itself.
 - **Report deleted items** (on by default, account): one line in your own chat window for each
-  deleted stack, only after the bags confirm it: `[NgcDestroyer] Deleted: [item link] ×20`. Turning it
+  deleted stack, only after the bags confirm it: `[NgcFarm Destroyer] Deleted: [item link] ×20`. Turning it
   off only silences the lines.
 - **Include all gray items** (on by default, account): besides the items on your list, all gray
   (poor quality) items qualify too, without adding them to the list. Their quality is read while the
@@ -73,7 +73,7 @@ items** is on. Protected items and anything else are never touched.
 
 ## How deleting works
 
-`DeleteCursorItem` is a restricted function: one item per hardware event. NgcDestroyer calls it
+`DeleteCursorItem` is a restricted function: one item per hardware event. NgcFarm Destroyer calls it
 only inside the `OnClick` handler of its own buttons (Clean up / Clean bags now / Delete next on the
 page, the Delete next prompt), so a run deletes **one stack per click**, at most every 0.3 s. There
 are no keyboard or world-click hooks, no timers delete and no input is simulated. Between clicks
@@ -143,4 +143,4 @@ when nothing is saved; a saved `false` stays), `protected = {itemID...}` (Never 
 - `python3 -m unittest tools/test_with_ngcfarm.py` — the page inside NgcFarm's own window test harness
   (needs an NgcFarm checkout next to this one, or `$NGCFARM`).
 - `python3 tools/make_icon.py <NgcFarm>/curseforge/logo.png` — Media textures.
-- `python3 tools/build_release.py` — `release/NgcDestroyer-<version>.zip`.
+- `python3 tools/build_release.py` — `release/NgcFarm_Destroyer-<version>.zip`.

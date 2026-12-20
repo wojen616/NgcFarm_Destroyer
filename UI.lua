@@ -1,5 +1,5 @@
 local _, ns = ...
--- The NgcDestroyer page in the NgcFarm window (sidebar -> Modules -> NgcDestroyer), NgcFarm look
+-- The NgcDestroyer page in the NgcFarm window (sidebar -> Modules -> Destroyer), NgcFarm look
 -- (NgcFarmAPI.UI). Top: Auto, Free slots, order, add / protect an item. Middle, in tabs: Your
 -- list (the rules), Candidates (what may be deleted now, cheapest first), Never destroy, History.
 -- Bottom: free slots / target, status, Clean up / Stop, the last run, then the clean-up offer,
@@ -11,7 +11,7 @@ local UI = {}
 D.UI = UI
 
 local API = _G.NgcFarmAPI
-local MEDIA = 'Interface\\AddOns\\NgcDestroyer\\Media\\'
+local MEDIA = 'Interface\\AddOns\\NgcFarm_Destroyer\\Media\\'
 D.ICON, D.LOGO = MEDIA .. 'destroyer', MEDIA .. 'destroyer_logo'
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
 local QUESTION = 'Interface\\Icons\\INV_Misc_QuestionMark'
@@ -936,7 +936,7 @@ function UI.UpdatePrompt()
         prompt.title:SetText(('Delete next: %s \195\151%d'):format((D.ItemLink(st.id, st.link):gsub('[%[%]]', '')), st.count))
     else
         try(prompt.icon, 'SetTexture', D.ICON)
-        prompt.title:SetText('NgcDestroyer')
+        prompt.title:SetText('NgcFarm Destroyer')
     end
     local free = plan and ('Free slots %d / %d'):format(plan.free, plan.target) or ''
     prompt.sub:SetText(('%s%s%s'):format(D.StatusText(), free ~= '' and ' \194\183 ' or '', free))
@@ -1030,7 +1030,7 @@ D.OnChange(function(what)
 end)
 
 if API and API.RegisterModule then
-    API.RegisterModule({id = 'destroyer', name = 'NgcDestroyer', icon = D.ICON,
+    API.RegisterModule({id = 'destroyer', name = 'Destroyer', icon = D.ICON,
         description = 'Deletes the items you list to keep free bag slots.',
         Build = UI.Build, OnShow = UI.Refresh,
         -- NgcFarm 3.4: the icon in the session window opens this page only (no Clean up, no deleting).

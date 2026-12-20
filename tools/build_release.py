@@ -1,9 +1,9 @@
-"""Build release/NgcDestroyer-<version>.zip from the TOC (version and file list) and Media/ (textures)."""
+"""Build release/NgcFarm_Destroyer-<version>.zip from the TOC (version and file list) and Media/ (textures)."""
 import pathlib
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-NAME = 'NgcDestroyer'
+NAME = 'NgcFarm_Destroyer'
 
 
 def main():

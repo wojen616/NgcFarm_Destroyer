@@ -8,7 +8,7 @@ local B = {}
 D.Baganator = B
 
 B.WIDGET_ID = 'ngc_destroyer'
-B.WIDGET_LABEL = 'NgcDestroyer: next to delete'
+B.WIDGET_LABEL = 'NgcFarm Destroyer: next to delete'
 local EDGE = 2
 local COLORS = {next = {1, .1, .1}, same = {1, .55, 0}}
 

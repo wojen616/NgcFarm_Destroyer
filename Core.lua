@@ -1,5 +1,5 @@
 local addonName, ns = ...
--- NgcDestroyer: an NgcFarm module (sidebar -> Modules -> NgcDestroyer) that deletes the items YOU
+-- NgcDestroyer: an NgcFarm module (sidebar -> Modules -> Destroyer) that deletes the items YOU
 -- listed from your bags to keep a number of free bag slots.
 --  * rules: item id + Keep (pieces that always stay in your bags)
 --  * Include all gray items (1.4.0, on unless turned off): gray (poor quality) stacks qualify too,
@@ -26,7 +26,7 @@ local addonName, ns = ...
 -- Rules, Keep, order and the target are kept for the account (NgcFarmDB.modules.destroyer);
 -- Auto per character (NgcFarmDB.modules.destroyer.chars["Name-Realm"].auto). Nothing of a run
 -- is saved: every decision is made again from what is in the bags now.
-local D = {VERSION = '1.7.0'}
+local D = {VERSION = '1.8.0'}
 ns.D = D
 _G.NgcDestroyer = D
 
@@ -51,7 +51,7 @@ local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('
 local function now() return GetTime and GetTime() or 0 end
 local function readable(v) return not (type(issecretvalue) == 'function' and issecretvalue(v)) end
 local function say(msg)
-    if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcDestroyer|r: ' .. msg) end
+    if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm Destroyer|r: ' .. msg) end
 end
 D.Say = say
 
@@ -870,7 +870,7 @@ end
 -- One local chat line per confirmed delete (Clean up and Auto), only into your own chat frame.
 function D.Report(id, count, link)
     if not D.ReportOn() or not DEFAULT_CHAT_FRAME then return false end
-    DEFAULT_CHAT_FRAME:AddMessage(('|cffd9a06b[NgcDestroyer]|r Deleted: %s \195\151%d'):format(D.ItemLink(id, link), count))
+    DEFAULT_CHAT_FRAME:AddMessage(('|cffd9a06b[NgcFarm Destroyer]|r Deleted: %s \195\151%d'):format(D.ItemLink(id, link), count))
     return true
 end
 
@@ -1220,7 +1220,7 @@ end
 
 -- Offer now / /ngcd trash (any number of free slots). Returns ok, text (why there is no offer).
 function D.OfferTrash()
-    if not D.TrashOn() then return false, 'The clean-up offer is turned off (NgcDestroyer page).' end
+    if not D.TrashOn() then return false, 'The clean-up offer is turned off (Destroyer page).' end
     local plan = D.EvaluateTrash(nil, true)
     if not plan then return false, 'Bags unreadable now.' end
     if trash.offer then return true end
