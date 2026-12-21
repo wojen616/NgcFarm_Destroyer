@@ -17,7 +17,7 @@ items** is on. Protected items and anything else are never touched.
   order is shown. The list is the deleting order: the next item has a red bar, items nothing of may
   go now (Keep, or no stack in your counted bags) are dimmed.
   Within one item the smallest qualifying stack goes first.
-- **Free slots** (default 1): free slots to keep in your bags (backpack + ordinary bags, + the specialty bag
+- **Free slots** (default 1): free slots to keep in your bags (backpack + regular bags, + the specialty bag
   while **Include specialty bag** is on).
 - **Clean up**: one run until Free slots is reached (or nothing more may go); every click deletes
   one stack and the button reads **Delete next** while the run is on. **Stop** ends it.
@@ -54,7 +54,7 @@ items** is on. Protected items and anything else are never touched.
 - **Offer window** (1.5.0): Delete, **Next** (skip this stack for the current clean-up only, nothing
   saved; after the last stack the window closes, no loop), Protect, Cancel. A new clean-up forgets
   the skips.
-- **Prompt when free bag slots are at or below** (default 0 = full bags): the offer opens when the
+- **Offer when free slots are at or below** (default 0 = full bags): the offer opens when the
   free slots (see Free slots) reach it. Cancel: no automatic prompt until they rose above it
   and dropped again. Offer now / `/ngcd trash` works at any number of free slots.
 - **Maximum stack value** (off by default): stacks worth more (vendor price × pieces) are never
@@ -64,7 +64,7 @@ items** is on. Protected items and anything else are never touched.
   pieces, value, reason (*Trash*, *Your list* or both), Protect. Selecting a row deletes nothing.
 - **Auto-sell eligible items at vendors** (off by default): when a vendor opens, sells the listed
   and (when included) gray items, never Never destroy items, only the pieces above Keep (a stack is
-  split into a free ordinary slot, or a specialty-bag slot for a stack from a bag of that kind, when needed; no free slot = skipped, reason in chat). One sale
+  split into a free regular slot, or a specialty-bag slot for a stack from a bag of that kind, when needed; no free slot = skipped, reason in chat). One sale
   at a time, counted when the bags confirm it; failed ones stay in your bags; closing the vendor
   stops it. Chat summary: stacks, pieces, money received. Deleting waits while it sells.
 - **History** tab: the last 100 confirmed deletes and, apart, the last 100 sales; Clear history.
@@ -95,7 +95,7 @@ three failures in a row stop the run. Bags are read on events (`BAG_UPDATE_DELAY
 **Include specialty bag** (1.6.0, account, on when nothing is saved = the 1.5.x behaviour; next to
 *Last run*): one switch for the one specialty bag you can wear, a **Reagent Bag**, **Soul Bag** or
 **Leatherworking Bag**. On: its free slots count in Free slots, the target (Clean up, Auto) and
-*Prompt when free bag slots are at or below*. Off: ordinary bags only. A change repaints the counter
+*Offer when free slots are at or below*. Off: regular bags only. A change repaints the counter
 and the threshold at once. It changes nothing about which items may go (list, gray, Never destroy,
 Keep, value limit, selling); with it off, a run to the target and the offer skip stacks in that bag,
 because deleting them cannot raise Free slots (Clean bags now still takes them).
@@ -107,14 +107,14 @@ family (`GetContainerNumFreeSlots`: 0x4 soul, 0x8 leatherworking). A bag in the 
 type not known yet counts as a specialty bag. Bag ids come from the client (`Enum.BagIndex`).
 
 Its slots take only matching items, and the next loot is not known ahead, so its free slots are
-never shown as universal: *Free slots: 19 (16+3) / 3* (ordinary + specialty), and the tooltip names
+never shown as universal: *Free slots: 19 (16+3) / 3* (regular + specialty), and the tooltip names
 the bag, its free slots (or *not counted*) and what it takes. Other profession bags and quivers never
 count and their stacks are not taken; pieces there still count for Keep. Never the bank, bank bags
 or other storage.
 
 ## Regular bag slots on the backpack button
 
-**Show regular bag slots above Blizzard counter** (1.7.0, account, off when nothing is saved; next to
+**Regular bag slots on the backpack button** (1.7.0, account, off when nothing is saved; next to
 *Include specialty bag*): a second number, bright cyan, 3 px bigger than Blizzard's with a thick
 outline, in the top right corner of Blizzard's backpack button (`MainMenuBarBackpackButton`; 1.8.1,
 1.7.0 put it right above Blizzard's own count at the bottom, `MainMenuBarBackpackButton.FreeSlots`,
@@ -129,7 +129,7 @@ missing: ours stays in the corner; `?` = the game hid the bag data.
 
 With Baganator loaded (also later), a corner widget marks the next stack in **red** and the other
 qualifying stacks of that item in **orange**, while a run is on or Auto is on. The marks are the
-engine's own plan (Keep, order, ordinary bags). Without Baganator nothing changes.
+engine's own plan (Keep, order, regular bags). Without Baganator nothing changes.
 
 ## Saved data
 

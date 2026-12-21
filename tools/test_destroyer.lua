@@ -1497,7 +1497,7 @@ test('reagent: full ordinary bags + 3 free in the Reagent Bag = 3 free; threshol
         eq(D.trash.plan.low, true, 'threshold 3: 3 free is at the threshold')
         eq(offerAt(), '0:1=9001x3')
         local lines = table.concat(D.BagLines(plan.scan), '|')
-        ok(lines:find('Free bag slots: 3 of 6', 1, true) and lines:find('Ordinary bags: 0 of 2', 1, true)
+        ok(lines:find('Free bag slots: 3 of 6', 1, true) and lines:find('Regular bags: 0 of 2', 1, true)
             and lines:find('Reagent Bag: 3 of 4', 1, true), lines)
     end)
 end)
@@ -1684,7 +1684,7 @@ test('specialty: loot that does not fit -> the counter is split and the tooltip 
             [5] = {slots = 4, item = 50001, items = {{id = 765, n = 2}}}})
         eq(free(D.plan), 3)
         eq(D.FreeText(D.plan), 'Free slots: |cff8bd5ab3|r |cff8f8f94(0+3)|r / 1')
-        ok(lines(D.plan.scan):find('Its slots take only crafting reagents: other loot needs an ordinary slot.', 1, true), lines(D.plan.scan))
+        ok(lines(D.plan.scan):find('Its slots take only crafting reagents: other loot needs a regular slot.', 1, true), lines(D.plan.scan))
         D.SetSpecialBag(false)
         eq(D.FreeText(D.plan), 'Free slots: |cffff6b6b0|r / 1', 'off: ordinary only, no split')
         -- a split for selling never puts an ordinary item into the Reagent Bag

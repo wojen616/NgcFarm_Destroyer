@@ -465,12 +465,12 @@ end
 -- Free slots split for tooltips: the sum, then ordinary / the specialty bag (one place for every view).
 function D.BagLines(s)
     local lines = {('Free bag slots: %d of %d.'):format(s.free, s.slots)}
-    if s.regular then lines[#lines + 1] = ('  Ordinary bags: %d of %d.'):format(s.regular.free, s.regular.slots) end
+    if s.regular then lines[#lines + 1] = ('  Regular bags: %d of %d.'):format(s.regular.free, s.regular.slots) end
     local spec = s.spec
     if spec and spec.equipped then
         local name = D.SPECIAL_NAMES[spec.kind] or D.SPECIAL_NAMES.unknown
         lines[#lines + 1] = ('  %s: %d of %d%s.'):format(name, spec.free, spec.slots, spec.counted and '' or ' (not counted)')
-        lines[#lines + 1] = ('  Its slots take %s: other loot needs an ordinary slot.'):format(D.SPECIAL_TAKES[spec.kind] or D.SPECIAL_TAKES.unknown)
+        lines[#lines + 1] = ('  Its slots take %s: other loot needs a regular slot.'):format(D.SPECIAL_TAKES[spec.kind] or D.SPECIAL_TAKES.unknown)
     else
         lines[#lines + 1] = '  Specialty bag: none.'
     end
@@ -667,7 +667,7 @@ function UI.Build(page)
     page.logo = page:CreateTexture(nil, 'ARTWORK')
     page.logo:SetSize(40, 40); place(page.logo, 'TOPLEFT', 20, -10)
     try(page.logo, 'SetTexture', D.LOGO)
-    local title = label(page, 'NGCDESTROYER', 70, -16, 400, 15); try(title, 'SetTextColor', g[1], g[2], g[3])
+    local title = label(page, 'DESTROYER', 70, -16, 400, 15); try(title, 'SetTextColor', g[1], g[2], g[3])
     dim(label(page, 'Deletes the items you list, and gray items when included.', 70, -36, 500, 12))
 
     -- settings row
@@ -677,7 +677,7 @@ function UI.Build(page)
         page.auto = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.auto:SetPoint('TOPLEFT', 62, y)
     end
     page.auto:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetAuto(self:GetChecked()); UI.Paint() end)
-    hover(page.auto, 'Auto', {'Below the target: a Delete next button, one stack per click.', 'This character only.'})
+    hover(page.auto, 'Auto', {'Free slots below the target: a Delete next button appears (one stack per click).', 'This character only.'})
     local slotsLabel = label(page, 'Free slots', 130, y - 4, 80, 13)
     page.slots = edit(page, 206, y, 44, true)
     try(page.slots, 'SetMaxLetters', 2)
@@ -690,7 +690,7 @@ function UI.Build(page)
     page.slots:SetScript('OnEnterPressed', function(self) commitSlots(self); try(self, 'ClearFocus') end)
     page.slots:SetScript('OnEditFocusLost', commitSlots)
     page.slots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.FreeSlots())); try(self, 'ClearFocus') end)
-    hover(page.slots, 'Free slots', {'Free slots to keep in your bags: backpack and ordinary bags,', 'plus the specialty bag when included. Never the bank.'})
+    hover(page.slots, 'Free slots', {'Free slots to keep in your bags: backpack and regular bags,', 'plus the specialty bag when included. Never the bank.'})
     label(page, 'Order', 290, y - 4, 50, 13)
     page.orderButtons = {}
     local ox = 340
@@ -792,14 +792,14 @@ function UI.Build(page)
     end
     page.special:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetSpecialBag(self:GetChecked()); UI.Paint() end)
     hover(page.special, 'Include specialty bag', {'On: free slots of your Reagent, Soul or Leatherworking Bag count in Free slots',
-        'and the prompt threshold. Its slots take only matching items. Off: ordinary bags only.'})
+        'and the offer threshold. Its slots take only matching items. Off: regular bags only.'})
     -- 1.7.0: an extra number above Blizzard's free-slot count on the backpack button (BagCounter.lua)
-    label(page, 'Show regular bag slots above Blizzard counter', 636, by - 34, 300, 13)
+    label(page, 'Regular bag slots on the backpack button', 636, by - 34, 300, 13)
     if kit().toggle then page.bagCounter = kit().toggle(page, 940, by - 32) else
         page.bagCounter = CreateFrame('CheckButton', nil, page, 'UICheckButtonTemplate'); page.bagCounter:SetPoint('TOPLEFT', 940, by - 30)
     end
     page.bagCounter:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetBagCounter(self:GetChecked()); UI.Paint() end)
-    hover(page.bagCounter, 'Show regular bag slots above Blizzard counter', {'A second number in the top right corner of the backpack button (Blizzard\'s is at the bottom):',
+    hover(page.bagCounter, 'Regular bag slots on the backpack button', {'A second number in the top right corner of the backpack button (Blizzard\'s is at the bottom):',
         'free slots of your backpack and regular bags only. Never the Reagent Bag or another specialty bag,',
         'whatever Include specialty bag says. Blizzard\'s number stays as it is.'})
 
@@ -817,19 +817,19 @@ function UI.Build(page)
     hover(page.trash, 'Offer to delete cheapest trash when bags are full', {'When your free bag slots (see Free slots) reach the threshold, a window offers',
         'the stack with the lowest vendor value (price x pieces): listed items, and gray items when included.',
         'Deletes only when you click Delete. Cancel: no new offer until free slots rise above the threshold.'})
-    label(page, 'Prompt when free bag slots are at or below', 420, ty - 4, 280, 13)
+    label(page, 'Offer when free slots are at or below', 420, ty - 4, 280, 13)
     page.promptSlots = edit(page, 700, ty, 36, true)
     try(page.promptSlots, 'SetMaxLetters', 2)
     local function commitPrompt(self)
         if not D.SetPromptSlots(self:GetText()) then
             self:SetText(tostring(D.PromptSlots()))
-            addMessage(('Prompt threshold: 0 to %d.'):format(D.PROMPT_MAX), true)
+            addMessage(('Offer threshold: 0 to %d.'):format(D.PROMPT_MAX), true)
         end
     end
     page.promptSlots:SetScript('OnEnterPressed', function(self) commitPrompt(self); try(self, 'ClearFocus') end)
     page.promptSlots:SetScript('OnEditFocusLost', commitPrompt)
     page.promptSlots:SetScript('OnEscapePressed', function(self) self:SetText(tostring(D.PromptSlots())); try(self, 'ClearFocus') end)
-    hover(page.promptSlots, 'Prompt when free bag slots are at or below', {'0 = when your bags are full. 2 = already at 2 free slots.',
+    hover(page.promptSlots, 'Offer when free slots are at or below', {'0 = when your bags are full. 2 = already at 2 free slots.',
         'Counts the same free slots as Free slots (specialty bag only when included).'})
     page.trashNow = button(page, 'Offer now', 750, ty, 100, function()
         local ok, why = D.OfferTrash()
@@ -840,7 +840,7 @@ function UI.Build(page)
     label(page, 'Include all gray items', 22, gy - 4, 340, 13)
     page.gray = toggle(366, gy)
     page.gray:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetIncludeTrash(self:GetChecked()); UI.Paint() end)
-    hover(page.gray, 'Include all gray items', {'Besides the items on your list, also includes all gray items (trash), without adding them to the list manually.'})
+    hover(page.gray, 'Include all gray items', {'Every gray item (trash) counts as listed, without adding it to the list.'})
     label(page, 'Maximum stack value', 420, gy - 4, 150, 13)
     page.limit = toggle(572, gy)
     page.limit:SetScript('OnClick', function(self) try(self, 'Paint'); D.SetLimitOn(self:GetChecked()); UI.Paint() end)

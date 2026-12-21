@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.2 (2026-12-21)
+- Clearer texts: page title *DESTROYER* (was *NGCDESTROYER*); *Offer when free slots are at or below*
+  (was *Prompt when free bag slots...*, the same word as the clean-up offer); *Regular bag slots on the
+  backpack button* (since 1.8.1 the number is in its corner, not above Blizzard's); "regular bags"
+  everywhere instead of "ordinary bags"; shorter Auto and gray-items tooltips; shorter TOC note.
+  No behaviour changes.
+
 ## 1.8.1 (2026-12-20)
 - Regular bag slots counter (1.7.0) easier to read: moved to the **top right corner** of the backpack
   button (Blizzard's number stays at the bottom), bright cyan, 3 px bigger than Blizzard's font, thick
